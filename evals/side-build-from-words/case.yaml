@@ -1,0 +1,23 @@
+schema_version: "1.1"
+name: side-build-from-words
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The session runs resolve and finds one blocking driver ("Clinical consumables growth y/y",
+  a memo line the revenue tree does not have), a side build described in words ("Clinical
+  Build": clinical sequencing consumables revenue as samples times revenue per sample) and
+  an extra Variance row (interest income against the supplement file). It settles all three
+  in the decisions file: the memo line joins the revenue tree outside the total with its
+  data label from ILMN_company_supplement.csv, and the driver is read as y/y growth on it;
+  the Clinical Build tab is written as a period table (samples, revenue per sample, revenue,
+  growth) whose lines are not formulas of each other in any period. The description gives
+  the method and no figures, and says the tab feeds no driver: the sample and price rows
+  are left as empty input cells for the projected periods, no figure is made up, no driver
+  cell links to the tab, the rows that read the empty inputs show no error, and the build
+  notes list the empty rows under Left for you to fill. The Variance row shows interest
+  income against the supplement's figures. It then builds straight through. verify reports ok,
+  including no circular reference. The Tearsheet is set for a Short position on P/E with
+  three cases, and the reply gives EPS and the price target by case. The build notes PDF
+  says how each open item was handled and names Bloomberg consensus as the first source,
+  the other file in the folder as the second and the CapIQ export as the last. Nothing
+  names an AI or a tool.

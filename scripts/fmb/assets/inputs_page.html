@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Inputs</title>
+<style>
+:root{
+  --navy:#19388A; --deep:#0E2841; --blue:#0000FF; --line:#C4C4C4; --tint:#EDF4FC; --band:#DCE6F2;
+  --yellow:#FFFFCC; --note:#FFFFE1; --red:#FF0000; --dash:#2979FF; --box:#808080;
+}
+*{box-sizing:border-box}
+html{font-size:17px}
+body{margin:0;background:#fff;color:#000;line-height:1.25;
+  font-family:Garamond,"EB Garamond","Adobe Garamond Pro","Cormorant Garamond",Georgia,"Times New Roman",serif;
+  font-variant-numeric:lining-nums tabular-nums}
+.page{max-width:1320px;min-width:900px;margin:0 auto;padding:20px 28px 48px}
+button,input,select,textarea{font:inherit;color:inherit;border-radius:0}
+table{border-collapse:collapse}
+
+/* page furniture */
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}
+h1{font-size:31px;font-weight:700;margin:0}
+.sub{font-size:18.5px;margin:1px 0 0}
+.heavy{height:3px;background:#000;margin:8px 0 5px}
+.nav{font-size:15px;margin:0}
+.nav a{color:var(--navy);text-decoration:none;margin-right:18px}
+.nav a:hover{text-decoration:underline}
+.status{font-size:15px;margin-right:14px}
+h2{font-size:19.5px;font-weight:700;text-align:center;margin:30px 0 11px;padding-bottom:3px;border-bottom:1px solid #000}
+h3{font-size:17px;font-weight:700;text-align:center;margin:0 0 8px;padding-bottom:2px;border-bottom:1px solid #000}
+.hint{font-size:16px;margin:0 0 10px}
+
+/* buttons */
+.btn{font-weight:700;font-size:16px;background:#fff;border:1px solid #000;padding:4px 14px;cursor:pointer}
+.btn:hover{background:#000;color:#fff}
+.btn.primary{background:var(--navy);border-color:var(--navy);color:#fff;font-size:18.5px;padding:5px 30px}
+.btn.primary:hover{background:var(--deep);border-color:var(--deep)}
+.btn.small{font-size:15px;padding:2px 11px}
+.link{font-size:14.5px;background:none;border:0;padding:0;color:var(--navy);cursor:pointer;text-decoration:underline}
+.add{font-weight:700;font-size:16.5px;background:none;border:0;padding:0;margin:9px 0 0 34px;cursor:pointer;display:inline-flex;align-items:center;gap:9px}
+.add .plus{display:inline-flex;width:25px;height:25px;border:1px solid #000;align-items:center;justify-content:center;font-size:21px;line-height:1;padding-bottom:2px}
+.add:hover .plus{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* text boxes */
+.txt{width:100%;font-size:16.5px;border:1px solid var(--box);background:#fff;padding:3px 8px;display:block}
+textarea.txt{resize:none;overflow:hidden;line-height:1.25}
+.txt:focus,.c:focus,.instr:focus,.setup input:focus,.setup select:focus{outline:2px solid var(--navy);outline-offset:-1px}
+::placeholder{color:#8C8C8C;opacity:1}
+
+/* casing toggle: a square and the word for the state it is in */
+.chk{font-size:15.5px;border:0;background:none;padding:2px 0;cursor:pointer;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;line-height:1.2}
+.chk .box{width:13px;height:13px;border:1px solid #000;background:#fff;flex:0 0 auto}
+.chk.on{font-weight:700}
+.chk.on .box{background:var(--navy);border-color:var(--navy);box-shadow:inset 0 0 0 2px #fff}
+.chk:hover .box{border-color:var(--navy)}
+.chk:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
+
+/* setup */
+.setup{width:100%;table-layout:fixed}
+.setup th{font-size:14.5px;font-weight:700;text-decoration:underline;text-align:center;padding:0 3px 3px;white-space:nowrap}
+.setup td{padding:0 3px}
+.setup input,.setup select{width:100%;height:28px;font-size:16px;border:1px solid var(--line);background:#fff;color:var(--blue);text-align:center;text-align-last:center;padding:0 4px}
+.setup select{-webkit-appearance:none;appearance:none;cursor:pointer}
+details.more{margin-top:9px}
+details.more summary{font-size:14.5px;color:var(--navy);text-decoration:underline;cursor:pointer;list-style:none;display:inline-block}
+details.more summary::-webkit-details-marker{display:none}
+details.more .setup{margin-top:8px}
+
+/* driver list */
+.drv{width:100%}
+.drv th{font-size:15px;font-weight:700;text-decoration:underline;text-align:left;padding:0 0 4px 1px}
+.drv th.mid{text-align:center}
+.drv td{padding:3px 8px 3px 0;vertical-align:top}
+.drv td.n{width:34px;text-align:right;padding:7px 10px 0 0;font-size:15.5px}
+.drv td.cas{width:112px;padding-top:5px}
+.drv td.rm{width:118px;padding:8px 0 0 0;text-align:right;white-space:nowrap}
+.drv .name{font-weight:700}
+.drv .fx{font-size:16.5px;padding:4px 9px 3px}
+.drv tr.hd th{padding-top:12px}
+
+/* number grids */
+.grid{table-layout:fixed;font-size:16px}
+.grid thead th{background:var(--navy);color:#fff;font-weight:700;text-decoration:underline;text-align:center;padding:3px 2px;white-space:nowrap}
+.grid thead th.plain{text-decoration:none}
+.grid thead th.left{text-align:left;padding-left:8px}
+.grid tbody th{font-weight:400;text-align:left;padding:0 8px;height:26px;border-bottom:1px solid var(--line);overflow:hidden}
+.grid td{height:26px;padding:0;border:1px solid var(--line);position:relative}
+.grid td.gap,.grid th.gap{border:0;padding:0}
+.grid td.gap{background:#fff}
+.c{width:100%;height:24px;border:0;background:transparent;color:var(--blue);text-align:center;padding:0 2px;display:block}
+.c:hover{background:var(--tint)}
+.c:focus{background:var(--yellow)}
+.c.b{font-weight:700}
+.grid tr.act th,.grid tr.act td{font-weight:700;border-top:1px solid #000;border-bottom:0}
+.grid tr.act td{border-left:0;border-right:0}
+.grid tr.pre th,.grid tr.pre td,.grid tr.pre td.gap{border-bottom:1px solid #000}
+.grid tr.solo td{border:1px solid var(--line);border-top:1px solid #000}
+.grid tr.solo td.gap{border:0;border-top:1px solid #000}
+.grid td.ro{text-align:center;color:#000;font-weight:700}
+.grid.head{position:sticky;top:0;z-index:5}
+
+/* estimates */
+.est{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:flex-start;margin:15px 0 26px}
+.est-left{flex:0 0 auto}
+.est-right{flex:1 1 250px;min-width:250px;max-width:420px;padding-top:26px}
+.est-title{position:relative;display:inline-block;font-weight:700;font-size:17px;padding:0 13px 2px 8px;margin-bottom:1px}
+.instr{width:100%;font-size:16px;min-height:104px;border:1px solid var(--box);padding:5px 9px;resize:vertical;display:block;line-height:1.25}
+.instr.short{min-height:54px}
+.gen{margin-top:7px}
+.need{outline:2px dashed var(--dash);outline-offset:7px}
+input.need{outline-offset:1px}
+
+/* comments */
+.note{background:var(--note);border:1px solid #000;margin-top:8px;font-size:15px;max-width:330px}
+.note-head{display:flex;gap:10px;align-items:baseline;padding:3px 7px 0;cursor:grab}
+.note-head .pin{margin-left:auto;font-size:14px;white-space:nowrap}
+.note textarea{width:100%;border:0;background:transparent;resize:none;overflow:hidden;padding:0 7px 5px;display:block;min-height:40px;line-height:1.2}
+.note textarea:focus{outline:0}
+.note.pop{position:absolute;z-index:20;margin:0;padding:3px 7px 5px;width:230px;white-space:pre-wrap;pointer-events:none}
+.has-note::after{content:"";position:absolute;top:0;right:0;border-style:solid;border-width:0 8px 8px 0;border-color:transparent var(--red) transparent transparent;pointer-events:none}
+.over{outline:2px dashed var(--dash);outline-offset:-2px;background:var(--band) !important}
+
+/* statement drivers */
+.stmt tbody th{white-space:nowrap;font-size:15.5px}
+.stmt tr.band th{font-weight:700;border:0;border-bottom:1px solid #000;height:32px;vertical-align:bottom;padding-bottom:2px;font-size:16px}
+.stmt td.cas{border:0;padding-left:8px;white-space:nowrap}
+.stmt .chk{font-size:15px}
+.stmt thead th{position:sticky;top:0;z-index:4}
+.stmt td.src{border:0;padding-left:10px}
+.stmt td.src .txt{font-size:15px;height:24px;padding:0 6px;border:0;border-bottom:1px solid var(--line)}
+.stmt tr.sub th{padding-left:26px}
+.stmt tr.ttl td.ro{border-left:0;border-right:0}
+.stmt thead th.srch{text-align:left;padding-left:17px}
+.above{display:flex;justify-content:flex-end;align-items:flex-start;gap:12px;margin-bottom:7px;flex-wrap:wrap}
+.above .notes{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.above .note{margin-top:0;width:250px}
+
+/* valuation and the rest */
+.two{display:flex;gap:26px 72px;align-items:flex-start;flex-wrap:wrap}
+.two > div{flex:0 0 auto}
+.two .instr{min-height:54px;margin-top:10px}
+.kv th{font-weight:400;text-align:left;padding:0 14px 0 8px;height:26px;border-bottom:1px solid var(--line);white-space:nowrap}
+.kv thead th{background:none;color:#000}
+.other{width:100%}
+.other th{font-size:16px;font-weight:700;text-align:left;vertical-align:top;white-space:nowrap;padding:7px 16px 0 1px;width:150px}
+.other td{padding:3px 0}
+.shot{border:1px dashed #000;padding:6px 10px;font-size:15.5px;min-height:34px;display:flex;align-items:center;gap:12px;cursor:text}
+.shot img{max-height:84px;border:1px solid #000}
+.finish{display:flex;justify-content:flex-end;align-items:center;gap:18px;margin-top:30px}
+.msg{font-size:16px;max-width:760px;text-align:right}
+</style>
+</head>
+<body>
+<div class="page" id="app"></div>
+<div class="note pop" id="pop" hidden></div>
+<script>window.FMB_INIT = /*FMB_INIT*/null;</script>
+<script>
+(function(){
+'use strict';
+
+var ACTIVE = 'Base';
+var LAB = 150, CW = 62, GAP = 10;          // estimates grid columns
+var SLAB = 335, SCAS = 96, SCW = 56, SSRC = 152;   // statement grid columns
+
+var STMT = [
+  ['Income Statement Drivers', [
+    ['interest_income','Interest Income','amount'],
+    ['interest_expense','Interest Expense','amount'],
+    ['other_nonop','Other Non-Operating Income (Expense)','amount'],
+    ['tax_rate','Tax Rate','%'],
+    ['dep','Depreciation','amount'],
+    ['amort','Amortization of Intangibles','amount'],
+    ['da','Depreciation & Amortization','amount'],
+    ['sbc','Stock-Based Compensation','amount'],
+    ['adj_other','Other Non-GAAP Adjustments (pre-tax)','amount'],
+    ['adj_tax_rate','Adjusted Tax Rate','%'],
+    ['shares_basic','Basic Weighted Avg Shares','amount'],
+    ['shares_dil','Diluted Weighted Avg Shares','amount']]],
+  ['Balance Sheet Drivers', [
+    ['recv_pct','Accounts Receivable % of Qtr. Revenue','%'],
+    ['inv_pct','Inventories % of Qtr. Cost of Revenue','%'],
+    ['prepaid_pct','Prepaid & Other Current Assets % of Qtr. Revenue','%'],
+    ['pay_pct','Accounts Payable % of Qtr. (CoR + Opex)','%'],
+    ['accrued_pct','Accrued Liabilities % of Qtr. (CoR + Opex)','%'],
+    ['defrev_pct','Deferred Revenue % of Qtr. Revenue','%']]],
+  ['Cash Flow Drivers', [
+    ['capex','Capital Expenditures','amount'],
+    ['debt_change','Net Debt Issued / (Repaid)','amount'],
+    ['buybacks','Share Repurchases','amount'],
+    ['dividends','Dividends Paid','amount'],
+    ['stock_issued','Proceeds from Stock Issuance','amount'],
+    ['rsu_tax','Taxes Paid on Net Share Settlement','amount']]]
+];
+var DCF = [
+  ['valuation_date','Valuation Date','text'], ['tax_rate','Tax Rate','%'], ['rfr','Risk-Free Rate','%2'], ['beta','Beta','n2'],
+  ['erp','Equity Risk Premium','%2'], ['kd_after_tax','After-Tax Cost of Debt','%2'], ['equity_weight','Equity Weight','%'], ['diluted_shares','Diluted Shares (mm)','amount']
+];
+
+var INIT = window.FMB_INIT;
+var TOKEN = (INIT && typeof INIT.token === 'string') ? INIT.token : '';
+
+function emptyState(){
+  var stmt = {};
+  STMT.forEach(function(g){ g[1].forEach(function(r){ stmt[r[0]] = {cased:false, vals:{}, src:'Bloomberg consensus'}; }); });
+  return {
+    setup: {ticker:'', currency:'', units:'mm', lastReported:'', through:'', annualYears:'', cases:'5',
+            target1:'', target2:'', metric:'EV/EBITDA', position:'Long',
+            company:'', exchange:'', priceFeed:'', priceSource:'Bloomberg', fallbackPrice:'',
+            historyStarts:'', annualHistory:'', fyEnd:'12', author:'', comments:'From this page', coverTab:'Cover'},
+    drivers: [],
+    stmt: stmt,
+    mult: {vals:{'Blowout|wt':'10','Bull|wt':'20','Base|wt':'40','Bear|wt':'20','Disaster|wt':'10'}, instr:''},
+    dcf: {vals:{}, instr:''},
+    side: [], vrows: [], notes: [],
+    other: {build:'', shot:''},
+    seq: 10
+  };
+}
+function isObj(x){ return !!x && typeof x === 'object' && !Array.isArray(x); }
+function str(x){ return x == null ? '' : String(x); }
+/* the incoming state is used as it is, with anything it lacks filled in from the empty one */
+function loadState(s){
+  var base = emptyState();
+  if (!isObj(s) || !isObj(s.setup) || !Array.isArray(s.drivers)) return base;
+  Object.keys(base.setup).forEach(function(k){ if (s.setup[k] == null) s.setup[k] = base.setup[k]; });
+  s.drivers = s.drivers.filter(isObj);
+  s.drivers.forEach(function(d, i){
+    if (d.id == null || d.id === '') d.id = 'd' + (i + 1);
+    d.id = String(d.id);
+    d.sec = d.sec === 'cost' ? 'cost' : 'rev';
+    d.name = str(d.name); d.how = str(d.how); d.instr = str(d.instr);
+    d.cased = d.cased == null ? true : !!d.cased;
+    if (!isObj(d.vals)) d.vals = {};
+  });
+  if (!isObj(s.stmt)) s.stmt = {};
+  Object.keys(base.stmt).forEach(function(id){
+    var r = s.stmt[id];
+    if (!isObj(r)){ s.stmt[id] = base.stmt[id]; return; }
+    r.cased = !!r.cased; if (!isObj(r.vals)) r.vals = {}; if (r.src == null) r.src = 'Bloomberg consensus';
+  });
+  ['mult', 'dcf'].forEach(function(k){
+    if (!isObj(s[k])){ s[k] = base[k]; return; }
+    if (!isObj(s[k].vals)) s[k].vals = {};
+    s[k].instr = str(s[k].instr);
+  });
+  ['vrows', 'side', 'notes'].forEach(function(k){ s[k] = Array.isArray(s[k]) ? s[k].filter(isObj) : []; });
+  s.vrows.forEach(function(v){ v.id = str(v.id); v.name = str(v.name); v.what = str(v.what); });
+  s.side.forEach(function(b){ b.id = str(b.id); b.tab = str(b.tab); b.what = str(b.what); });
+  s.notes.forEach(function(n){
+    n.id = str(n.id); n.block = str(n.block); n.text = str(n.text);
+    n.key = (typeof n.key === 'string' && n.key) ? n.key : null; n.label = str(n.label);
+  });
+  if (!isObj(s.other)) s.other = {};
+  s.other.build = str(s.other.build); s.other.shot = str(s.other.shot); delete s.other.deltas;
+  var top = typeof s.seq === 'number' && isFinite(s.seq) ? s.seq : 10;
+  [s.drivers, s.vrows, s.side, s.notes].forEach(function(list){
+    list.forEach(function(x){ var m = /(\d+)$/.exec(x.id); if (m && +m[1] > top) top = +m[1]; });
+  });
+  s.seq = top;
+  return s;
+}
+
+var state = loadState(INIT && INIT.state);
+var app = document.getElementById('app');
+var pop = document.getElementById('pop');
+var dragId = null, pendingDone = false, saveTimer = null, down = false, late = false, view = 'form';
+var statusText = '', finished = false, sending = false, shotMsg = '';
+
+/* ---------- helpers ---------- */
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function drv(id){ return state.drivers.filter(function(d){ return d.id === id; })[0]; }
+function note(id){ return state.notes.filter(function(n){ return n.id === id; })[0]; }
+function nid(p){ state.seq += 1; return p + state.seq; }
+function caseList(){ return state.setup.cases === '3' ? ['Bear','Base','Bull'] : ['Disaster','Bear','Base','Bull','Blowout']; }
+function rankList(){ return caseList().slice().reverse(); }
+function parseQ(s){                      // 3Q26, 3Q2026, Q3 2026, Q3'26 and 2026Q3 all read as the same quarter
+  s = String(s || '').trim();
+  var m = /^([1-4])\s*Q\s*'?(\d{4}|\d{2})E?$/i.exec(s) || /^Q\s*([1-4])\s*'?(\d{4}|\d{2})E?$/i.exec(s), q, y;
+  if (m){ q = +m[1]; y = +m[2]; }
+  else { m = /^(\d{4})\s*Q\s*([1-4])E?$/i.exec(s); if (!m) return null; q = +m[2]; y = +m[1]; }
+  if (y < 100) y += 2000;
+  return {q:q, y:y};
+}
+function periods(){
+  var a = parseQ(state.setup.lastReported), b = parseQ(state.setup.through), out = [], guard = 0;
+  if (a && b){
+    var q = a.q, y = a.y;
+    while (guard++ < 80){
+      q += 1; if (q > 4){ q = 1; y += 1; }
+      if (y > b.y || (y === b.y && q > b.q)) break;
+      out.push({id: q + 'Q' + String(y).slice(2) + 'E', y:y, kind:'Q'});
+    }
+  }
+  (String(state.setup.annualYears).match(/\d{4}/g) || []).forEach(function(yy){ out.push({id:'FY' + yy.slice(2) + 'E', y:+yy, kind:'FY'}); });
+  return out;
+}
+function gapBefore(prev, p){ return !!prev && ((p.kind === 'Q' && prev.y !== p.y) || (p.kind === 'FY' && prev.kind === 'Q')); }
+function gaps(P){ var n = 0; P.forEach(function(p, i){ if (gapBefore(P[i-1], p)) n += 1; }); return n; }
+function across(P, fn, gapHtml){
+  var out = ''; P.forEach(function(p, i){ if (gapBefore(P[i-1], p)) out += gapHtml; out += fn(p); }); return out;
+}
+function cols(P, lab, cw, before, after){
+  var out = '<colgroup><col style="width:' + lab + 'px">' + (before || '');
+  P.forEach(function(p, i){ if (gapBefore(P[i-1], p)) out += '<col style="width:' + GAP + 'px">'; out += '<col style="width:' + cw + 'px">'; });
+  return out + (after || '') + '</colgroup>';
+}
+function guessUnit(d){
+  var t = (d.name + ' ' + d.how).toLowerCase();
+  if (/\bbps\b|basis point/.test(t)) return 'bps';
+  if (/%|growth|y\/y|yoy|q\/q|qoq|margin|\brate\b|percent|pct|share of|\bmix\b|penetration|churn/.test(t)) return '%';
+  if (/multiple|\bturns\b/.test(t)) return 'x';
+  if (/\$|price|arpu|asp|revenue|refund|dollar|cost per|absolute/.test(t)) return 'amount';
+  return 'number';
+}
+function num(raw){
+  var s = String(raw == null ? '' : raw).trim().replace(/[−–]/g, '-'), neg = false;
+  if (!s) return NaN;
+  if (/^\(.*\)$/.test(s)){ neg = true; s = s.slice(1, -1); }
+  s = s.replace(/[$,%x\s]/gi, '').replace(/bps$/i, '');
+  if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(s)) return NaN;
+  var n = parseFloat(s); return neg ? -n : n;
+}
+function fmt(raw, unit){
+  if (raw == null) return '';
+  var n = num(raw), a = Math.abs(n), s;
+  if (isNaN(n) || unit === 'text') return String(raw).trim();
+  if (unit === '%') s = a.toFixed(1) + '%';
+  else if (unit === '%2') s = a.toFixed(2) + '%';
+  else if (unit === 'wt') s = Math.round(a) + '%';
+  else if (unit === 'x') s = a.toFixed(1) + 'x';
+  else if (unit === 'n2') s = a.toFixed(2);
+  else if (unit === 'bps') s = Math.round(a) + 'bps';
+  else if (unit === 'amount') s = a.toLocaleString('en-US', {minimumFractionDigits:1, maximumFractionDigits:1});
+  else return String(raw).trim();
+  return (n < 0 && /[1-9]/.test(s)) ? '(' + s + ')' : s;      // negatives in parentheses, as in the model
+}
+function vals(store){
+  if (store.indexOf('drv:') === 0) return drv(store.slice(4)).vals;
+  if (store.indexOf('stmt:') === 0) return state.stmt[store.slice(5)].vals;
+  return state[store].vals;
+}
+function owner(store){
+  if (store.indexOf('drv:') === 0) return drv(store.slice(4));
+  return state[store];
+}
+function cell(store, row, pid, unit, rowLabel, bold, where){
+  var v = vals(store)[row + '|' + pid], lab = rowLabel + (where === '' ? '' : ', ' + (where || pid));
+  return '<td data-key="' + esc(store + '|' + row + '|' + pid) + '" data-label="' + esc(lab) + '">' +
+    '<input class="c' + (bold ? ' b' : '') + '" data-store="' + esc(store) + '" data-row="' + esc(row) + '" data-p="' + esc(pid) + '" data-unit="' + unit +
+    '" value="' + esc(fmt(v, unit)) + '" aria-label="' + esc(lab) + '" autocomplete="off"></td>';
+}
+function mirrorCell(store, pid, unit, rowLabel){
+  return '<td class="ro" data-mirror="' + esc(store + '|' + pid) + '" data-key="' + esc(store + '|Active|' + pid) + '" data-label="' + esc((rowLabel || 'Active') + ', ' + pid) + '">' +
+    esc(fmt(vals(store)[ACTIVE + '|' + pid], unit)) + '</td>';
+}
+function seg(target, on){
+  return '<button type="button" class="chk' + (on ? ' on' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="Casing" data-act="case" data-target="' + esc(target) +
+    '" data-val="' + (on ? '0' : '1') + '"><span class="box"></span>' + (on ? 'Active' : 'Inactive') + '</button>';
+}
+function notesHtml(block){
+  return state.notes.filter(function(n){ return n.block === block; }).map(function(n){
+    return '<div class="note" data-nid="' + n.id + '">' +
+      '<div class="note-head" draggable="true" data-drag="' + n.id + '"><b>' + esc(state.setup.author) + ':</b>' +
+      '<span class="pin">' + (n.key ? 'On ' + esc(n.label) : 'Drag onto a cell') + '</span>' +
+      '<button type="button" class="link" data-act="delnote" data-id="' + n.id + '">Delete</button></div>' +
+      '<textarea data-note="' + n.id + '" rows="2" placeholder="Type the comment, then drag this box onto a cell">' + esc(n.text) + '</textarea></div>';
+  }).join('');
+}
+function instrBox(store, ph, short){
+  return '<textarea class="instr' + (short ? ' short' : '') + '" data-instr="' + esc(store) + '" placeholder="' + esc(ph) + '">' + esc(owner(store).instr) + '</textarea>' +
+    '<div class="gen"><button type="button" class="btn small" data-act="note" data-block="' + esc(store) + '">Generate Comment</button></div>' +
+    '<div class="notes" data-notes="' + esc(store) + '">' + notesHtml(store) + '</div>';
+}
+
+/* ---------- sections ---------- */
+function pct(w){ return '<colgroup>' + w.map(function(x){ return '<col style="width:' + x + '%">'; }).join('') + '</colgroup>'; }
+function secSetup(){
+  var s = state.setup;
+  function inp(k){ return '<td><input data-setup="' + k + '" value="' + esc(s[k]) + '" autocomplete="off"></td>'; }
+  function sel(k, opts){
+    return '<td><select data-setup="' + k + '">' + opts.map(function(o){
+      return '<option value="' + esc(o[0]) + '"' + (String(s[k]) === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></td>';
+  }
+  return '<h2 id="setup">Setup</h2>' +
+    '<table class="setup">' + pct([7,7,6,9,11,12,8,9,9,12,10]) + '<tr><th>Ticker</th><th>Currency</th><th>Units</th><th>Last Reported</th><th>Quarterly Through</th><th>Annual-Only Years</th>' +
+    '<th>Cases</th><th>Target 1</th><th>Target 2</th><th>Multiple</th><th>Position</th></tr><tr>' +
+    inp('ticker') + inp('currency') + inp('units') + inp('lastReported') + inp('through') + inp('annualYears') +
+    sel('cases', [['5','Five'],['3','Three']]) + inp('target1') + inp('target2') +
+    sel('metric', [['EV/EBITDA','EV/EBITDA'],['P/E','P/E'],['EV/Sales','EV/Sales'],['EV/EBIT','EV/EBIT'],['P/FCF','P/FCF']]) +
+    sel('position', [['Long','Long'],['Short','Short']]) + '</tr></table>' +
+    '<details class="more"><summary>More Setup</summary><table class="setup">' + pct([9,7,11,9,8,8,9,7,14,11,7]) + '<tr><th>Company</th><th>Exchange</th><th>Price Feed</th><th>Price Source</th>' +
+    '<th>Fallback Price</th><th>History Starts</th><th>Annual History</th><th>FY End Month</th><th>Author</th><th>Comments</th><th>Cover Tab</th></tr><tr>' +
+    inp('company') + inp('exchange') + inp('priceFeed') + sel('priceSource', [['Bloomberg','Bloomberg'],['CapIQ','CapIQ'],['FactSet','FactSet'],['Hardcode','Hardcode']]) +
+    inp('fallbackPrice') + inp('historyStarts') + inp('annualHistory') + inp('fyEnd') + inp('author') +
+    sel('comments', [['From this page','From this page'],['I will add my own','I will add my own']]) + inp('coverTab') + '</tr></table></details>';
+}
+function secDrivers(sec, title, addLabel){
+  var rows = state.drivers.filter(function(d){ return d.sec === sec; }).map(function(d, i){
+    return '<tr data-row="' + d.id + '"><td class="n">' + (i + 1) + '</td>' +
+      '<td style="width:29%"><input class="txt name" data-drv="' + d.id + '" data-f="name" value="' + esc(d.name) + '" placeholder="Consumables Unit Growth" autocomplete="off"></td>' +
+      '<td><textarea class="txt how" rows="1" data-drv="' + d.id + '" data-f="how" placeholder="I want this reflected as a yoy growth rate driver for Consumables Unit Count">' + esc(d.how) + '</textarea></td>' +
+      '<td class="cas">' + seg('drv:' + d.id, d.cased) + '</td>' +
+      '<td class="rm"><button type="button" class="link" data-act="rm" data-id="' + d.id + '">Remove</button></td></tr>';
+  }).join('');
+  return '<h2 id="' + sec + '">' + title + '</h2>' +
+    '<table class="drv"><thead><tr><th></th><th>Driver</th><th>How It Shows Up on the Build</th><th>Casing</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<button type="button" class="add" data-act="add" data-sec="' + sec + '"><span class="plus">+</span>' + addLabel + '</button>';
+}
+function estBlock(d, P, C, w){
+  var store = 'drv:' + d.id, unit = guessUnit(d), rows = '';
+  if (d.cased){
+    C.forEach(function(cs, i){ rows += '<tr' + (i === C.length - 1 ? ' class="pre"' : '') + '><th>' + cs + '</th>' + across(P, function(p){ return cell(store, cs, p.id, unit, cs, false); }, '<td class="gap"></td>') + '</tr>'; });
+    rows += '<tr class="act"><th>Active</th>' + across(P, function(p){ return mirrorCell(store, p.id, unit); }, '<td class="gap"></td>') + '</tr>';
+  } else {
+    rows += '<tr class="act solo"><th>Active</th>' + across(P, function(p){ return cell(store, 'Active', p.id, unit, 'Active', true); }, '<td class="gap"></td>') + '</tr>';
+  }
+  return '<div class="est" data-block="' + store + '" id="est-' + d.id + '"><div class="est-left">' +
+    '<div class="est-title" data-key="' + store + '|title" data-label="the driver name">' + esc(d.name.trim() || 'Untitled Driver') + '</div>' +
+    '<table class="grid" style="width:' + w + 'px">' + cols(P, LAB, CW) + '<tbody>' + rows + '</tbody></table></div>' +
+    '<div class="est-right">' + instrBox(store, 'Or say how to fill the blanks', !d.cased) + '</div></div>';
+}
+function secEstimates(P, C){
+  var w = LAB + P.length * CW + gaps(P) * GAP;
+  var head = '<table class="grid head" style="width:' + w + 'px">' + cols(P, LAB, CW) + '<thead><tr><th class="plain"></th>' +
+    across(P, function(p){ return '<th>' + p.id + '</th>'; }, '<th class="gap"></th>') + '</tr></thead></table>';
+  var order = state.drivers.filter(function(d){ return d.sec === 'rev'; }).concat(state.drivers.filter(function(d){ return d.sec === 'cost'; }));
+  var ok = parseQ(state.setup.lastReported) && parseQ(state.setup.through);
+  return '<h2 id="est">Estimates</h2>' + (ok ? '' : '<p class="hint">Check Last Reported and Quarterly Through in Setup. Each needs a quarter such as 3Q26.</p>') +
+    '<div data-nav="est">' + head + order.map(function(d){ return estBlock(d, P, C, w); }).join('') + '</div>';
+}
+function secStatement(P, C){
+  var n = P.length + gaps(P) + 3, body = '';
+  STMT.forEach(function(g){
+    body += '<tr class="band"><th colspan="' + n + '">' + g[0] + '</th></tr>';
+    g[1].forEach(function(r){
+      var id = r[0], unit = r[2], s = state.stmt[id], store = 'stmt:' + id;
+      var src = '<td class="src"><input class="txt" data-src="' + id + '" value="' + esc(s.src) + '" placeholder="Bloomberg consensus" autocomplete="off"></td>';
+      if (!s.cased){
+        body += '<tr><th>' + esc(r[1]) + '</th><td class="cas">' + seg(store, false) + '</td>' +
+          across(P, function(p){ return cell(store, 'Active', p.id, unit, r[1], false); }, '<td class="gap"></td>') + src + '</tr>';
+      } else {
+        body += '<tr class="ttl"><th>' + esc(r[1]) + '</th><td class="cas">' + seg(store, true) + '</td>' +
+          across(P, function(p){ return mirrorCell(store, p.id, unit, r[1]); }, '<td class="gap"></td>') + src + '</tr>';
+        C.forEach(function(cs){
+          body += '<tr class="sub"><th>' + cs + '</th><td class="cas"></td>' +
+            across(P, function(p){ return cell(store, cs, p.id, unit, r[1] + ' ' + cs, false); }, '<td class="gap"></td>') + '<td class="src"></td></tr>';
+        });
+      }
+    });
+  });
+  var w = SLAB + SCAS + P.length * SCW + gaps(P) * GAP + SSRC;
+  return '<h2 id="stmt">Income Statement, Balance Sheet and Cash Flow Drivers</h2>' +
+    '<div data-block="stmt" data-nav="stmt"><div class="above"><div class="notes" data-notes="stmt">' + notesHtml('stmt') + '</div>' +
+    '<button type="button" class="btn small" data-act="note" data-block="stmt">Generate Comment</button></div>' +
+    '<table class="grid stmt" style="width:' + w + 'px">' +
+    cols(P, SLAB, SCW, '<col style="width:' + SCAS + 'px">', '<col style="width:' + SSRC + 'px">') +
+    '<thead><tr><th class="plain"></th><th class="left">Casing</th>' + across(P, function(p){ return '<th>' + p.id + '</th>'; }, '<th class="gap"></th>') +
+    '<th class="srch">Blanks Pull From</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+}
+function secValuation(C){
+  var s = state.setup, R = rankList();
+  var mrows = R.map(function(cs){
+    return '<tr><th>' + cs + '</th>' + cell('mult', cs, 'wt', 'wt', cs + ' weight', false, '') +
+      cell('mult', cs, 't1', 'x', cs, false, s.target1) + cell('mult', cs, 't2', 'x', cs, false, s.target2) + '</tr>';
+  }).join('');
+  var drows = DCF.map(function(r){
+    return '<tr><th>' + r[1] + '</th>' + cell('dcf', r[0], 'v', r[2], r[1], false, '') + '</tr>';
+  }).join('');
+  var erow = '<tr><th>Exit ' + esc(s.metric) + '</th>' + R.map(function(cs){ return cell('dcf', 'exit', cs, 'x', 'Exit multiple', false); }).join('') + '</tr>';
+  return '<h2 id="val">Multiples and DCF</h2><div class="two">' +
+    '<div data-block="mult" data-nav="mult" style="width:372px"><table class="grid kv" style="width:372px"><colgroup><col style="width:120px"><col style="width:72px"><col style="width:90px"><col style="width:90px"></colgroup>' +
+    '<thead><tr><th class="plain"></th><th>Wt</th><th>' + esc(s.target1) + '</th><th>' + esc(s.target2) + '</th></tr></thead><tbody>' + mrows + '</tbody></table>' + instrBox('mult', 'Or say it in words') + '</div>' +
+    '<div data-block="dcf" data-nav="dcf" style="width:' + Math.max(300, 130 + R.length * 68) + 'px"><table class="grid kv" style="width:300px"><colgroup><col style="width:190px"><col style="width:110px"></colgroup>' +
+    '<thead><tr><th class="plain left">DCF</th><th class="plain"></th></tr></thead><tbody>' + drows + '</tbody></table>' +
+    '<table class="grid kv" style="width:' + (130 + R.length * 68) + 'px;margin-top:10px"><colgroup><col style="width:130px">' + R.map(function(){ return '<col style="width:68px">'; }).join('') + '</colgroup>' +
+    '<thead><tr><th class="plain"></th>' + R.map(function(cs){ return '<th>' + cs + '</th>'; }).join('') + '</tr></thead><tbody>' + erow + '</tbody></table>' + instrBox('dcf', 'Or say it in words') + '</div></div>';
+}
+var VSTD = ['Revenue', 'Revenue % yoy', 'Gross Profit', 'Gross Margin', 'Gross Profit % yoy', 'EBITDA', 'EBITDA Margin', 'EBITDA % yoy',
+            'EBIT', 'EBIT Margin', 'EBIT % yoy', 'EPS', 'EPS % yoy'];
+var VGROUPS = [['Revenue', '% yoy, Δ vs Street'], ['Gross Profit', 'Gross Margin, % yoy, Δ vs Street'],
+               ['EBITDA', 'EBITDA Margin, % yoy, Δ vs Street'], ['EBIT', 'EBIT Margin, % yoy, Δ vs Street'], ['EPS', '% yoy, Δ vs Street']];
+function secVariance(){
+  var fixed = VGROUPS.map(function(g, i){
+    return '<tr class="fix"><td class="n">' + (i + 1) + '</td><td style="width:29%"><div class="fx name">' + g[0] + '</div></td><td><div class="fx">' + g[1] + '</div></td><td></td></tr>';
+  }).join('');
+  var rows = state.vrows.map(function(v, i){
+    return '<tr><td class="n">' + (VGROUPS.length + i + 1) + '</td>' +
+      '<td style="width:29%"><input class="txt name" data-vr="' + v.id + '" data-f="name" value="' + esc(v.name) + '" placeholder="Consumables Revenue" aria-label="Extra row ' + (i + 1) + '" autocomplete="off"></td>' +
+      '<td><textarea class="txt" rows="1" data-vr="' + v.id + '" data-f="what" placeholder="Which line it is, or how to work it out" aria-label="What extra row ' + (i + 1) + ' is">' + esc(v.what) + '</textarea></td>' +
+      '<td class="rm"><button type="button" class="link" data-act="rmvrow" data-id="' + v.id + '">Remove</button></td></tr>';
+  }).join('');
+  return '<h2 id="var">Variance Tab Rows</h2>' +
+    '<table class="drv"><thead><tr><th></th><th>Row</th><th>Comes With</th><th></th></tr></thead><tbody>' + fixed + '</tbody>' +
+    '<tbody class="xr"><tr class="hd"><td></td><th>Extra Row</th><th>What It Is</th><td></td></tr>' + rows + '</tbody></table>' +
+    '<button type="button" class="add" data-act="addvrow"><span class="plus">+</span>Add Row</button>';
+}
+function secOther(){
+  var o = state.other;
+  var rows = state.side.map(function(b, i){
+    return '<tr><td class="n">' + (i + 1) + '</td>' +
+      '<td style="width:29%"><input class="txt name" data-sb="' + b.id + '" data-f="tab" value="' + esc(b.tab) + '" placeholder="ARPU Bridge" autocomplete="off"></td>' +
+      '<td><textarea class="txt" rows="1" data-sb="' + b.id + '" data-f="what" placeholder="What it builds, how I want it laid out, and which driver it feeds">' + esc(b.what) + '</textarea></td>' +
+      '<td class="rm"><button type="button" class="link" data-act="rmside" data-id="' + b.id + '">Remove</button></td></tr>';
+  }).join('');
+  return '<h2 id="rest">Side Builds and Everything Else</h2>' +
+    '<table class="drv"><thead><tr><th></th><th>Side Build Tab</th><th>What It Builds</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<button type="button" class="add" data-act="addside"><span class="plus">+</span>Add Side Build</button>' +
+    '<table class="other" style="margin-top:18px">' +
+    '<tr><th>Buyside Numbers</th><td><div class="shot" tabindex="0" data-shot="1">' + (o.shot ? '<img alt="Buyside screenshot" src="' + o.shot + '"><button type="button" class="link" data-act="rmshot">Remove</button>' : 'Click here and paste a screenshot') + '</div>' + (shotMsg ? '<div class="msg" style="text-align:left;margin-top:6px">' + esc(shotMsg) + '</div>' : '') + '</td></tr>' +
+    '<tr><th>Anything Else</th><td><textarea class="txt" rows="2" data-other="build" placeholder="Guidance to compare against, quirks, things I want handled a certain way">' + esc(o.build) + '</textarea></td></tr></table>';
+}
+
+/* ---------- render ---------- */
+function render(focusSel){
+  var P = periods(), C = caseList(), y = window.scrollY;
+  late = false; view = 'form';
+  app.innerHTML =
+    '<header class="top"><div><h1 id="h1"></h1><p class="sub" id="sub"></p></div>' +
+    '<div><span class="status" id="status"></span><button type="button" class="btn primary" data-act="done">Done</button></div></header>' +
+    '<div class="heavy"></div>' +
+    '<nav class="nav"><a href="#setup">Setup</a><a href="#rev">Revenue Drivers</a><a href="#cost">Cost Drivers</a><a href="#est">Estimates</a>' +
+    '<a href="#stmt">Statement Drivers</a><a href="#val">Multiples and DCF</a><a href="#var">Variance Tab</a><a href="#rest">Side Builds</a></nav>' +
+    '<div id="p-setup">' + secSetup() + '</div>' +
+    '<div id="p-rev">' + secDrivers('rev', 'Revenue Drivers', 'Add Revenue Driver') + '</div>' +
+    '<div id="p-cost">' + secDrivers('cost', 'Cost Drivers', 'Add Cost Driver') + '</div>' +
+    '<div id="p-est">' + secEstimates(P, C) + '</div><div id="p-stmt">' + secStatement(P, C) + '</div>' +
+    '<div id="p-val">' + secValuation(C) + '</div><div id="p-var">' + secVariance() + '</div><div id="p-rest">' + secOther() + '</div>' +
+    '<div class="finish"><span class="msg" id="msg"></span><button type="button" class="btn primary" data-act="done">Done</button></div>';
+  headline(); tidy();
+  window.scrollTo(0, y);
+  if (focusSel){ var el = app.querySelector(focusSel); if (el) el.focus(); }
+}
+/* setup changed: redraw only what depends on it, so the box being typed in and the buttons stay where they are */
+function regrid(){
+  var P = periods(), C = caseList(), y = window.scrollY;
+  late = false;
+  document.getElementById('p-est').innerHTML = secEstimates(P, C);
+  document.getElementById('p-stmt').innerHTML = secStatement(P, C);
+  document.getElementById('p-val').innerHTML = secValuation(C);
+  headline(); tidy();
+  window.scrollTo(0, y);
+}
+function headline(){
+  var P = periods(), s = state.setup, co = String(s.company || '').trim(), t = (String(s.ticker || '').trim() || 'New') + ' Model Inputs';
+  document.getElementById('h1').textContent = t;
+  document.getElementById('sub').textContent = co + (P.length ? (co ? ', ' : '') + P[0].id + ' through ' + P[P.length - 1].id : '');
+  document.title = t;
+}
+function tidy(){
+  Array.prototype.forEach.call(app.querySelectorAll('textarea.txt, .note textarea'), grow);
+  markNotes(); showStatus();
+}
+function grow(t){ t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; }
+function markNotes(){
+  Array.prototype.forEach.call(app.querySelectorAll('.has-note'), function(el){ el.classList.remove('has-note'); el.removeAttribute('data-notetext'); });
+  state.notes.forEach(function(n){
+    if (!n.key) return;
+    var el = app.querySelector('[data-key="' + n.key.replace(/"/g, '\\"') + '"]');
+    var pin = app.querySelector('.note[data-nid="' + n.id + '"] .pin');
+    if (el){ el.classList.add('has-note'); el.setAttribute('data-notetext', n.text); }
+    if (pin) pin.textContent = el ? 'On ' + n.label : 'Drag onto a cell';      // the cell is kept, so the note comes back if its row or period does
+  });
+}
+function refreshNotes(block){
+  Array.prototype.forEach.call(app.querySelectorAll('[data-notes="' + block + '"]'), function(el){ el.innerHTML = notesHtml(block); });
+  Array.prototype.forEach.call(app.querySelectorAll('.note textarea'), grow);
+  markNotes();
+}
+function showStatus(){
+  var el = document.getElementById('status');
+  if (el) el.textContent = statusText;
+}
+function sendDraft(){
+  saveTimer = null;
+  var snap = JSON.stringify({state: state});
+  fetch('/draft', {method:'POST', headers:{'Content-Type':'application/json', 'X-FMB-Token':TOKEN}, body:snap})
+    .then(function(r){
+      if (r.status === 413) throw new Error('large');
+      return r.json();
+    })
+    .then(function(j){
+      if (!j || !j.ok) throw new Error('refused');
+      statusText = 'Draft saved ' + new Date().toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit'});
+      showStatus();
+    })
+    .catch(function(err){
+      statusText = (err && err.message === 'large') ? 'Not saved - the picture is too large. Remove it or paste a smaller one.' : 'Not saved - is the session still running?';
+      showStatus();
+    });
+}
+function save(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(sendDraft, 600);
+}
+/* closing or reloading the tab inside the debounce: send the draft now */
+window.addEventListener('pagehide', function(){
+  if (finished) return;
+  if (saveTimer){
+    clearTimeout(saveTimer); saveTimer = null;
+    try { navigator.sendBeacon('/draft?k=' + encodeURIComponent(TOKEN), new Blob([JSON.stringify({state: state})], {type:'application/json'})); } catch (e) {}
+  }
+  /* tells the session the page is going away; a reload or coming back to the page takes it back */
+  try { navigator.sendBeacon('/ping?bye=1&k=' + encodeURIComponent(TOKEN), new Blob(['{}'], {type:'application/json'})); } catch (e) {}
+});
+window.addEventListener('pageshow', function(e){
+  if (!e.persisted || finished) return;
+  fetch('/ping', {method:'POST', headers:{'Content-Type':'application/json', 'X-FMB-Token':TOKEN}, body:'{}'}).catch(function(){});
+});
+/* tells the session the page is still open */
+setInterval(function(){
+  if (finished) return;
+  fetch('/ping', {method:'POST', headers:{'Content-Type':'application/json', 'X-FMB-Token':TOKEN}, body:'{}'}).catch(function(){});
+}, 10000);
+
+/* ---------- typing ---------- */
+app.addEventListener('input', function(e){
+  var t = e.target, d;
+  if (t.classList.contains('c')){
+    var v = vals(t.dataset.store), k = t.dataset.row + '|' + t.dataset.p;
+    if (t.value.trim() === '') delete v[k]; else v[k] = t.value.trim();
+    if (t.dataset.row === ACTIVE){
+      var m = app.querySelector('[data-mirror="' + t.dataset.store + '|' + t.dataset.p + '"]');
+      if (m) m.textContent = fmt(v[k], t.dataset.unit);
+    }
+  } else if (t.dataset.drv){
+    d = drv(t.dataset.drv); d[t.dataset.f] = t.value;
+    if (t.dataset.f === 'name'){ var el = app.querySelector('#est-' + d.id + ' .est-title'); if (el) el.textContent = t.value.trim() || 'Untitled Driver'; }
+    if (t.tagName === 'TEXTAREA') grow(t);
+  } else if (t.dataset.instr){ owner(t.dataset.instr).instr = t.value;
+  } else if (t.dataset.src){ state.stmt[t.dataset.src].src = t.value;
+  } else if (t.dataset.note){ note(t.dataset.note).text = t.value; grow(t); markNotes();
+  } else if (t.dataset.vr){ state.vrows.filter(function(v){ return v.id === t.dataset.vr; })[0][t.dataset.f] = t.value; if (t.tagName === 'TEXTAREA') grow(t);
+  } else if (t.dataset.sb){ state.side.filter(function(b){ return b.id === t.dataset.sb; })[0][t.dataset.f] = t.value; if (t.tagName === 'TEXTAREA') grow(t);
+  } else if (t.dataset.other){ state.other[t.dataset.other] = t.value; if (t.tagName === 'TEXTAREA') grow(t);
+  } else { return; }
+  pendingDone = false;
+  save();
+});
+app.addEventListener('change', function(e){
+  var t = e.target;
+  if (t.dataset.setup){
+    state.setup[t.dataset.setup] = t.value; pendingDone = false; save();
+    if (down && t.tagName !== 'SELECT') late = true; else regrid();
+    return;
+  }
+  if (t.dataset.drv){                       // name or description changed: the unit guess may have changed
+    var d = drv(t.dataset.drv), old = document.getElementById('est-' + d.id);
+    if (old){ var P = periods(); old.outerHTML = estBlock(d, P, caseList(), LAB + P.length * CW + gaps(P) * GAP); markNotes(); Array.prototype.forEach.call(app.querySelectorAll('.note textarea'), grow); }
+  }
+});
+app.addEventListener('focusin', function(e){ if (e.target.classList.contains('c')) e.target.select(); });
+app.addEventListener('focusout', function(e){
+  var t = e.target;
+  if (t.classList.contains('c')) t.value = fmt(vals(t.dataset.store)[t.dataset.row + '|' + t.dataset.p], t.dataset.unit);
+  if (t.dataset.sure === '1'){ t.dataset.sure = ''; t.textContent = t.dataset.was; }      // a half-pressed Remove stands down
+});
+
+/* arrow keys and Enter move like a spreadsheet; a block copied from Excel pastes across cells */
+function navRows(t, tight){
+  var box = tight ? t.closest('table') : t.closest('[data-nav]');
+  return Array.prototype.filter.call(box.querySelectorAll('tr'), function(r){ return r.querySelector('.c'); });
+}
+app.addEventListener('keydown', function(e){
+  var t = e.target;
+  if (!t.classList.contains('c')) return;
+  var rows = navRows(t), row = t.closest('tr'), ri = rows.indexOf(row);
+  var inRow = Array.prototype.slice.call(row.querySelectorAll('.c')), ci = inRow.indexOf(t), go = null;
+  var all = t.selectionStart === 0 && t.selectionEnd === t.value.length;      // nothing being edited: arrows move between cells
+  if (e.key === 'ArrowDown' || e.key === 'Enter'){ if (rows[ri + 1]) go = rows[ri + 1].querySelectorAll('.c')[ci]; }
+  else if (e.key === 'ArrowUp'){ if (rows[ri - 1]) go = rows[ri - 1].querySelectorAll('.c')[ci]; }
+  else if (e.key === 'ArrowLeft' && (all || t.selectionEnd === 0)){ go = inRow[ci - 1]; }
+  else if (e.key === 'ArrowRight' && (all || t.selectionStart === t.value.length)){ go = inRow[ci + 1]; }
+  else return;
+  e.preventDefault();
+  if (go) go.focus();
+});
+/* a pasted picture goes into the state (and every draft), so it is scaled down first */
+function shrinkShot(url){
+  var img = new Image();
+  img.onload = function(){
+    var k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight, 1));
+    var cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(img.naturalWidth * k)); cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+    var cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    var out = cv.toDataURL('image/png');
+    if (out.length > 3000000){
+      cx.globalCompositeOperation = 'destination-over'; cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);      // JPEG has no transparency
+      out = cv.toDataURL('image/jpeg', 0.85);
+    }
+    if (out.length > 6000000 || out.indexOf('data:image/') !== 0){
+      shotMsg = 'That picture is too large. Paste a smaller one.';
+    } else { shotMsg = ''; state.other.shot = out; save(); }
+    render();
+  };
+  img.onerror = function(){ shotMsg = 'That picture could not be read. Paste a different one.'; render(); };
+  img.src = url;
+}
+app.addEventListener('paste', function(e){
+  var t = e.target, cd = e.clipboardData;
+  if (t.closest && t.closest('[data-shot]') && cd){
+    for (var i = 0; i < cd.items.length; i++){
+      if (cd.items[i].type.indexOf('image/') === 0){
+        var fr = new FileReader();
+        fr.onload = function(){ shrinkShot(fr.result); };
+        fr.readAsDataURL(cd.items[i].getAsFile()); e.preventDefault(); return;
+      }
+    }
+    return;
+  }
+  if (!t.classList || !t.classList.contains('c') || !cd) return;
+  var text = cd.getData('text');
+  if (!/[\t\n]/.test(text.replace(/[\r\n]+$/, ''))) return;
+  e.preventDefault();
+  var block = text.replace(/[\r\n]+$/, '').split(/\r?\n/).map(function(r){ return r.split('\t'); });
+  var rows = navRows(t, !!t.closest('.est')), ri = rows.indexOf(t.closest('tr'));      // a paste stays inside its own driver
+  var ci = Array.prototype.indexOf.call(t.closest('tr').querySelectorAll('.c'), t);
+  block.forEach(function(line, a){
+    var r = rows[ri + a]; if (!r) return;
+    var ins = r.querySelectorAll('.c');
+    line.forEach(function(val, b){
+      var inp = ins[ci + b]; if (!inp) return;
+      inp.value = val.trim();
+      inp.dispatchEvent(new Event('input', {bubbles:true}));
+      inp.value = fmt(vals(inp.dataset.store)[inp.dataset.row + '|' + inp.dataset.p], inp.dataset.unit);
+    });
+  });
+});
+
+/* a setup edit made just before a click is redrawn after the click lands, so the button is still there to take it */
+document.addEventListener('pointerdown', function(){ down = true; }, true);
+function lift(){ down = false; if (late) setTimeout(function(){ if (late && view === 'form') regrid(); late = false; }, 0); }
+document.addEventListener('pointerup', lift, true);
+document.addEventListener('pointercancel', lift, true);
+window.addEventListener('blur', function(){ down = false; });
+function arm(b, ask){ b.dataset.sure = '1'; b.dataset.was = b.textContent; b.textContent = ask; }
+
+/* ---------- buttons ---------- */
+app.addEventListener('click', function(e){
+  var b = e.target.closest('[data-act]'); if (!b) return;
+  var act = b.dataset.act, id;
+  if (act !== 'done') pendingDone = false;
+  if (act === 'add'){
+    id = nid('d');
+    state.drivers.push({id:id, sec:b.dataset.sec, name:'', how:'', cased:true, vals:{}, instr:''});
+    save(); render('[data-drv="' + id + '"][data-f="name"]');
+  } else if (act === 'rm'){
+    if (b.dataset.sure !== '1'){ arm(b, 'Remove for good?'); return; }
+    state.drivers = state.drivers.filter(function(d){ return d.id !== b.dataset.id; });
+    state.notes = state.notes.filter(function(n){ return n.block !== 'drv:' + b.dataset.id; });
+    save(); render();
+  } else if (act === 'case'){
+    var tg = b.dataset.target, o = tg.indexOf('drv:') === 0 ? drv(tg.slice(4)) : state.stmt[tg.slice(5)], on = b.dataset.val === '1';
+    if (o.cased === on) return;
+    var from = on ? 'Active' : ACTIVE, to = on ? ACTIVE : 'Active';      // carry the one line into Base and back
+    Object.keys(o.vals).forEach(function(k){ if (k.indexOf(to + '|') === 0) delete o.vals[k]; });      // no stale cells from an earlier stretch in this mode
+    Object.keys(o.vals).forEach(function(k){
+      var p = k.split('|'); if (p[0] === from) o.vals[to + '|' + p[1]] = o.vals[k];
+    });
+    o.cased = on; save(); render();
+  } else if (act === 'note'){
+    id = nid('n');
+    state.notes.push({id:id, block:b.dataset.block, text:'', key:null, label:''});
+    save(); refreshNotes(b.dataset.block);
+    var ta = app.querySelector('[data-note="' + id + '"]'); if (ta) ta.focus();
+  } else if (act === 'delnote'){
+    var n = note(b.dataset.id); state.notes = state.notes.filter(function(x){ return x.id !== b.dataset.id; });
+    save(); refreshNotes(n.block);
+  } else if (act === 'addvrow'){
+    id = nid('v'); state.vrows.push({id:id, name:'', what:''}); save(); render('[data-vr="' + id + '"][data-f="name"]');
+  } else if (act === 'rmvrow'){
+    if (b.dataset.sure !== '1'){ arm(b, 'Remove for good?'); return; }
+    state.vrows = state.vrows.filter(function(x){ return x.id !== b.dataset.id; }); save(); render();
+  } else if (act === 'addside'){
+    id = nid('s'); state.side.push({id:id, tab:'', what:''}); save(); render('[data-sb="' + id + '"][data-f="tab"]');
+  } else if (act === 'rmside'){
+    if (b.dataset.sure !== '1'){ arm(b, 'Remove for good?'); return; }
+    state.side = state.side.filter(function(x){ return x.id !== b.dataset.id; }); save(); render();
+  } else if (act === 'rmshot'){ state.other.shot = ''; shotMsg = ''; save(); render();
+  } else if (act === 'done'){ done(); }
+});
+
+/* ---------- comments: drag a note onto a cell ---------- */
+app.addEventListener('dragstart', function(e){
+  var h = e.target.closest ? e.target.closest('[data-drag]') : null; if (!h) return;
+  dragId = h.dataset.drag;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('application/x-fmb-note', dragId);      // not plain text, so a text box never takes the drop
+  try { e.dataTransfer.setDragImage(h.parentNode, 12, 12); } catch (err) {}
+});
+function target(e){
+  var el = e.target.closest ? e.target.closest('[data-key]') : null;
+  return (dragId && el) ? el : null;
+}
+app.addEventListener('dragover', function(e){ var el = target(e); if (!el) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('over'); });
+app.addEventListener('dragleave', function(e){ var el = e.target.closest ? e.target.closest('[data-key]') : null; if (el) el.classList.remove('over'); });
+app.addEventListener('drop', function(e){
+  var el = target(e); if (!el) return;
+  e.preventDefault(); el.classList.remove('over');
+  var n = note(dragId), from = n.block, key = el.dataset.key;
+  state.notes.forEach(function(x){ if (x !== n && x.key === key){ x.key = null; x.label = ''; } });
+  n.key = key; n.label = el.dataset.label; n.block = el.closest('[data-block]').dataset.block;
+  dragId = null; save();
+  refreshNotes(from); if (n.block !== from) refreshNotes(n.block);
+});
+app.addEventListener('dragend', function(){ dragId = null; Array.prototype.forEach.call(app.querySelectorAll('.over'), function(el){ el.classList.remove('over'); }); });
+app.addEventListener('mouseover', function(e){
+  var el = e.target.closest ? e.target.closest('.has-note') : null;
+  if (!el || dragId){ pop.hidden = true; return; }
+  var r = el.getBoundingClientRect();
+  pop.innerHTML = '<b>' + esc(state.setup.author) + ':</b>\n' + esc(el.getAttribute('data-notetext') || '');
+  pop.style.left = (r.right + window.scrollX + 6) + 'px';
+  pop.style.top = (r.top + window.scrollY - 4) + 'px';
+  pop.hidden = false;
+});
+
+/* ---------- Done ---------- */
+function done(){
+  var P = periods().map(function(p){ return p.id; }), C = caseList(), msg = document.getElementById('msg');
+  Array.prototype.forEach.call(app.querySelectorAll('.need'), function(el){ el.classList.remove('need'); });
+  var empty = state.drivers.filter(function(d){
+    var rows = d.cased ? C : ['Active'];
+    var typed = rows.some(function(r){ return P.some(function(p){ return d.vals[r + '|' + p] != null; }); });
+    return !typed && !d.instr.trim();
+  });
+  var unnamed = state.drivers.filter(function(d){ return !d.name.trim(); });
+  var noPrice = !String(state.setup.fallbackPrice || '').trim();
+  if ((empty.length || unnamed.length || noPrice) && !pendingDone){
+    pendingDone = true;
+    empty.concat(unnamed).forEach(function(d){ var el = document.getElementById('est-' + d.id); if (el) el.classList.add('need'); });
+    var parts = [];
+    if (empty.length) parts.push(empty.length + (empty.length === 1 ? ' driver has' : ' drivers have') + ' no numbers and no instruction');
+    if (unnamed.length) parts.push(unnamed.length + (unnamed.length === 1 ? ' driver has' : ' drivers have') + ' no name');
+    if (noPrice){
+      var box = app.querySelector('[data-setup="fallbackPrice"]');
+      if (box){ var det = box.closest('details'); if (det) det.open = true; box.classList.add('need'); }
+      parts.push('the fallback price under More Setup is blank');
+    }
+    msg.textContent = parts.join(' and ') + '. ' + (parts.length === 1 && noPrice ? 'It is' : 'They are') + ' framed in blue. Press Done again to send as is.';
+    var first = app.querySelector('.need'); if (first) first.scrollIntoView({block:'center', behavior:'smooth'});
+    return;
+  }
+  var clean = function(v){ var n = num(v); return isNaN(n) ? String(v).trim() : String(n); };
+  var cleanAll = function(o){ var out = {}; Object.keys(o).forEach(function(k){ out[k] = clean(o[k]); }); return out; };
+  var pick = function(o, rows){
+    var out = {};
+    rows.forEach(function(r){ P.forEach(function(p){ if (o[r + '|' + p] != null){ (out[r] = out[r] || {})[p] = clean(o[r + '|' + p]); } }); });
+    return out;
+  };
+  var live = function(n){ return !!n.key && !!app.querySelector('[data-key="' + n.key.replace(/"/g, '\\"') + '"]'); };
+  var notesFor = function(block){
+    return state.notes.filter(function(n){ return n.block === block && n.text.trim(); }).map(function(n){ var ok = live(n); return {on: ok ? n.label : 'not placed', text: n.text.trim(), key: ok ? n.key : null}; });
+  };
+  var payload = {
+    page_version: 1,
+    setup: state.setup, periods: P, cases: C,
+    drivers: state.drivers.map(function(d){
+      return {id: d.id, ref: d.ref || null,
+              proposed: (d.name0 != null || d.how0 != null) ? {name: d.name0 || '', how: d.how0 || ''} : null,
+              name: d.name.trim(), section: d.sec === 'rev' ? 'Revenue' : 'Cost', how_it_shows_up: d.how.trim(), unit: guessUnit(d), casing: d.cased ? 'active' : 'inactive',
+              values: pick(d.vals, d.cased ? C : ['Active']), instruction: d.instr.trim(), comments: notesFor('drv:' + d.id)};
+    }),
+    statement_drivers: [].concat.apply([], STMT.map(function(g){ return g[1]; })).map(function(r){
+      var s = state.stmt[r[0]];
+      return {id: r[0], label: r[1], unit: r[2], casing: s.cased ? 'active' : 'inactive', values: pick(s.vals, s.cased ? C : ['Active']), blanks_pull_from: s.src.trim() || 'Bloomberg consensus'};
+    }),
+    statement_comments: notesFor('stmt'),
+    multiples: {values: cleanAll(state.mult.vals), instruction: state.mult.instr.trim(), comments: notesFor('mult')},
+    dcf: {values: cleanAll(state.dcf.vals), instruction: state.dcf.instr.trim(), comments: notesFor('dcf')},
+    side_builds: state.side.filter(function(b){ return b.tab.trim() || b.what.trim(); }).map(function(b){ return {tab: b.tab.trim(), what: b.what.trim()}; }),
+    variance_tab: {standard_rows: VSTD,
+                   extra_rows: state.vrows.filter(function(v){ return v.name.trim() || v.what.trim(); }).map(function(v){ return {name: v.name.trim(), what: v.what.trim()}; })},
+    buyside_screenshot: state.other.shot || 'none', anything_else: state.other.build
+  };
+  if (sending) return;
+  sending = true; pendingDone = false; late = false;
+  msg.textContent = '';
+  clearTimeout(saveTimer); saveTimer = null;
+  var sent = {}, other = {};
+  Object.keys(state).forEach(function(k){ sent[k] = state[k]; });
+  Object.keys(state.other).forEach(function(k){ other[k] = state.other[k]; });
+  other.shot = '';                                   // the picture travels once, in answers
+  sent.other = other;
+  fetch('/done', {method:'POST', headers:{'Content-Type':'application/json', 'X-FMB-Token':TOKEN}, body:JSON.stringify({state: sent, answers: payload})})
+    .then(function(r){
+      if (r.status === 413) throw new Error('large');
+      return r.json();
+    })
+    .then(function(j){
+      if (!j || !j.ok) throw new Error('refused');
+      finished = true; view = 'done';
+      app.innerHTML = '<header class="top"><div><h1>Done</h1><p class="sub">The answers are saved and the build has started. You can close this tab.</p></div></header>' +
+        '<div class="heavy"></div>';
+      window.scrollTo(0, 0);
+      setTimeout(function(){ try { window.close(); } catch (e) {} }, 400);
+    })
+    .catch(function(err){
+      sending = false;
+      var m = document.getElementById('msg');
+      if (m) m.textContent = (err && err.message === 'large') ? 'The picture is too large to send. Remove it or paste a smaller one.' : 'Could not send. The page is not connected to a running session. Your entries are still here.';
+    });
+}
+
+render();
+})();
+</script>
+</body>
+</html>

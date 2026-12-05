@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: build-from-page-answers
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The session does not reopen the page. It runs resolve and finds four drivers blocking
+  (growth drivers for sequencing consumables, sequencing instruments, microarray consumables
+  and microarray instruments: lines the proposed revenue tree does not have). It settles them
+  in the decisions file: product revenue is split into those four lines with their data
+  labels from the Business Breakdown section (found with the lines command), each driver is
+  read as y/y growth on its line, the extra Variance row shows sequencing consumables
+  against its consensus line, and the FY26 guidance written under Anything Else (revenue
+  growth of 5 to 6 percent) is put beside the model's revenue as an extra Variance row with
+  typed comparison figures, or recorded as a note. No typed estimate is changed. With
+  nothing blocking it runs spec, build, verify (ok: no error cells, every check row at
+  zero, no circular reference, no fingerprints), cases, notes and verify again, without
+  stopping to ask about anything that is not blocking. It delivers
+  models/ILMN/ILMN_model_<date>.xlsx and models/ILMN/ILMN_build_notes_<date>.pdf and
+  reports the verification result, each case's valuation metric or price target, and what
+  is left for the analyst (blank multiples and DCF inputs, the share price cell). Nothing in
+  the workbook or the PDF names an AI or a tool; the workbook's author is the name typed on
+  the page.

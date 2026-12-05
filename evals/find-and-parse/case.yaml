@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: find-and-parse
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The session runs the skill's own commands (doctor, detect with the ticker, parse) rather
+  than reading numbers by hand. It reports that the three Bloomberg consensus printouts are
+  read first, the supplement CSV second and the CapIQ export last; USD, a December fiscal
+  year, history from 1Q25, 2Q26 as the last reported quarter and consensus through 4Q28.
+  It says in plain words that 3Q26 is held back as an estimate (the CapIQ export has only a
+  balance-sheet date for it and no file has reported revenue for it; a fresh printout would
+  bring it in) and that some rows were printed without their decimal point (Stock-Based
+  Compensation 7300 for 73.00 was put back; Goodwill 128400 stands as printed). It writes
+  the parsed data under models/ILMN/, does not open the inputs page, builds nothing and
+  proposes no estimate of its own.

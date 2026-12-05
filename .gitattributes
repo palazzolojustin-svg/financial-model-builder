@@ -1,0 +1,7 @@
+# the same bytes on every machine: text files are kept with LF line ends
+* text=auto eol=lf
+*.xlsx binary
+*.xls binary
+*.png binary
+*.pdf binary
+*.zip binary

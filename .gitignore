@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+~$*
+tests/_out/
+# eval fixtures: consensus printouts, exports and answers stay on the machine
+evals/*/files/
