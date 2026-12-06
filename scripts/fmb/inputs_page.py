@@ -40,7 +40,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import canon, street
 from .inputs_workbook import _default_sub, propose_inputs
-from .periods import loose_pid, parse_pid, period_keys, pid_of
+from .periods import loose_pid, parse_pid, period_keys
 
 FIVE = ["Disaster", "Bear", "Base", "Bull", "Blowout"]
 THREE = ["Bear", "Base", "Bull"]
@@ -168,6 +168,12 @@ _WORDS = ("label", "parent", "kind", "section", "segment", "target", "type", "fo
           "basis", "metric_period", "blended_label")
 
 
+def _row_words(row: dict) -> Optional[str]:
+    """The first field of an extra Variance row that holds a name or words and was given as something else (None when there is none)."""
+    from .spec_builder import ROW_WORDS
+    return next((k for k in ROW_WORDS if row.get(k) is not None and not isinstance(row[k], str)), None)
+
+
 def _not_words(item: dict) -> Optional[str]:
     """The first field of an entry that holds a name or words and was given as something else (None when there is none);
     a whole number is taken as the text it spells."""
@@ -212,13 +218,17 @@ def _link_problem(link: dict) -> Optional[str]:
         for p, v in list(vals.items()):
             if v is None:
                 del vals[p]
-            elif not _is_formula(v):
+            elif _is_formula(v):
+                vals[p] = v.strip()
+            else:
                 n = _plain(v)
                 if n is None:
                     return f"the figure for {p} is not a number"
                 vals[p] = n
     elif src == "formula" and not _is_formula(link.get("formula")):
         return 'formula takes "formula", starting with ='
+    elif src == "formula":
+        link["formula"] = link["formula"].strip()
     elif src == "growth" and link.get("rate") is None:
         return 'growth takes "rate", a number: 0.05 for 5% on the same quarter a year earlier'
     for k in ("rate", "add"):
@@ -338,7 +348,10 @@ def decisions_in_shape(decisions) -> Tuple[dict, List[str]]:
                 del by_case[case]
                 continue
             for p, v in list(cells.items()):
-                if v is None or _is_formula(v):
+                if v is None:
+                    continue
+                if _is_formula(v):
+                    cells[p] = v.strip()
                     continue
                 n = _plain(v)
                 if n is None:
@@ -349,6 +362,7 @@ def decisions_in_shape(decisions) -> Tuple[dict, List[str]]:
     for did, cells in list((dec.get("driver_links") or {}).items()):
         for p, v in list(cells.items()):
             if _is_formula(v):
+                cells[p] = v.strip()
                 continue
             n = _plain(v)
             if n is None:
@@ -413,6 +427,10 @@ def decisions_in_shape(decisions) -> Tuple[dict, List[str]]:
                 elif street_ and any(v is not None and _plain(v) is None for v in street_.values()):
                     bad = next(p for p, v in street_.items() if v is not None and _plain(v) is None)
                     wrong.append(f'variance_tab.extra_rows, entry {i} (the "street" figure for {bad} is not a number)')
+                elif _row_words(x):
+                    wrong.append(f'variance_tab.extra_rows, entry {i} ("{_row_words(x)}" is a name or words in quotes)')
+                elif x.get("as_given") is not None and not isinstance(x["as_given"], bool):
+                    wrong.append(f'variance_tab.extra_rows, entry {i} ("as_given" is true or false, without quotes)')
                 else:
                     if street_:
                         x["street"] = {p: _plain(v) for p, v in street_.items() if v is not None}
@@ -483,11 +501,15 @@ def page_label(pid: str) -> str:
 
 
 def num(v) -> Optional[float]:
-    """A typed figure as a number: '5.2', '5.2%', '(12)', '1,250', '20x', '-50bps'; None for words."""
+    """A typed figure as a number: '5.2', '5.2%', '(12)', '1,250', '20x', '-50bps'; None for words, and for a
+    number that is no figure (NaN, infinity)."""
     if isinstance(v, bool):
         return None
     if isinstance(v, (int, float)):
-        return float(v)
+        try:
+            return float(v) if math.isfinite(v) else None
+        except OverflowError:
+            return None
     s = str(v or "").strip().replace("−", "-").replace("–", "-")
     if not s:
         return None
@@ -497,7 +519,10 @@ def num(v) -> Optional[float]:
     s = re.sub(r"bps$", "", re.sub(r"[$,%x\s]", "", s, flags=re.I), flags=re.I)
     if not re.fullmatch(r"[-+]?(\d+\.?\d*|\.\d+)", s):
         return None
-    return -float(s) if neg else float(s)
+    n = float(s)
+    if not math.isfinite(n):            # digits past what a number can hold
+        return None
+    return -n if neg else n
 
 
 def show(v: float, digits: int = 10) -> str:
@@ -793,6 +818,27 @@ def state_from_inputs(inputs: dict, data: dict, today: Optional[str] = None) -> 
     return st, decisions
 
 
+def _line_id(s) -> str:
+    """A line's id the way the build reads it (lower case, anything but letters and digits as one underscore), so that
+    "Product" and " product " name the line product here as they do there; "" for none."""
+    return re.sub(r"[^a-z0-9]+", "_", str(s or "").strip().lower()).strip("_")
+
+
+def _parts_added_up(tree: List[dict], target) -> List[dict]:
+    """The lines a revenue line adds up, when it is one that adds up its parts (a `sum` line with lines under it other
+    than memo lines); [] for any other line. Such a line is projected as that sum, so no driver aimed at it is read."""
+    want = _line_id(target)
+    node = next((r for r in tree if want and _line_id(r.get("id")) == want), None)
+    if node is None or str(node.get("kind") or "sum").strip().lower().replace(" ", "_") != "sum":
+        return []
+    return [r for r in tree if _line_id(r.get("parent")) == want and str(r.get("kind") or "sum").strip().lower() != "kpi"]
+
+
+def _adds_up_words(tree: List[dict], target, parts: List[dict]) -> str:
+    label = next((r.get("label") for r in tree if _line_id(r.get("id")) == _line_id(target)), None) or target
+    return f"{label} adds up its parts ({', '.join(str(r.get('label') or r['id']) for r in parts)}), so no line would read this driver"
+
+
 # ----------------------------------------------------------------------------- reading the words
 def read_driver(name: str, how: str, sec: str, tree: List[dict], cost: List[dict]) -> dict:
     """What a driver written in words most plainly means: {"type", "target", "format", "sure"}.
@@ -970,6 +1016,21 @@ def _target_year(label: str, default: Optional[int]) -> Optional[int]:
     return y + 2000 if y < 100 else y
 
 
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+
+
+def _month(v) -> Optional[int]:
+    """A month as its number, 1 to 12, given as that number or by name ("Dec", "December"); None for anything else."""
+    if isinstance(v, bool):
+        return None
+    n = num(v)
+    if n is not None:
+        return int(n) if n == int(n) and 1 <= n <= 12 else None
+    word = str(v or "").strip().lower().rstrip(".")
+    named = [i for i, name in enumerate(_MONTHS, 1) if len(word) >= 3 and name.startswith(word)]
+    return named[0] if len(named) == 1 else None
+
+
 def _fy_end(year: int, month: int) -> str:
     first_next = dt.date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1)
     return (first_next - dt.timedelta(days=1)).isoformat()
@@ -995,8 +1056,11 @@ def _note_target(key: Optional[str]) -> Optional[List[str]]:
     return str(key).split("|") if key else None
 
 
-def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: Optional[str] = None) -> dict:
-    """{"inputs": the dict build_spec takes, "open_items": [...], "drivers": [...one line per driver...]}."""
+def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: Optional[str] = None, _try_build: bool = True) -> dict:
+    """{"inputs": the dict build_spec takes, "open_items": [...], "drivers": [...one line per driver...]}.
+
+    The inputs are then built once without writing anything, so that whatever would stop the build is an open item
+    here first (`_try_build` is off only where the reading calls itself for the drivers alone)."""
     dec, misshapen = decisions_in_shape(decisions)
     dec, not_periods = decisions_in_model_periods(dec)
     settled = dec.get("settled") or {}
@@ -1028,7 +1092,10 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
     stray: List[str] = []                  # names in the decisions that match nothing in this model
     setup["current_price"] = num(setup.get("current_price"))
     setup["price_date"] = today or dt.date.today().isoformat()
-    setup["fiscal_year_end_month"] = int(num(setup.get("fiscal_year_end_month")) or data.get("fy_end_month") or 12)
+    # the month the fiscal year ends in: the page's box, else the month the data ends its years on, else December
+    typed_month = setup.get("fiscal_year_end_month")
+    setup["fiscal_year_end_month"] = _month(typed_month) or _month(data.get("fy_end_month")) or 12
+    not_a_month = ("" if typed_month in (None, "") or _month(typed_month) else "fiscal year end month", str(typed_month))
     setup["build_rows"] = "drivers"
     setup["valuation_metric"] = {"P/E": "P/E (Adj. EPS)"}.get(setup.get("valuation_multiple") or "", setup.get("valuation_multiple") or "EV/EBITDA")
     # whether stock compensation is one of the company's adjustments is read off its reported figures
@@ -1045,7 +1112,17 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
                               "needs": f'setup["{key}"] in the decisions, written as a quarter'})
                 continue
             v = pid
+        if key == "fiscal_year_end_month":
+            if _month(v) is None:
+                not_a_month = ("fiscal year end month in the decisions", str(v))
+                continue
+            v, not_a_month = _month(v), ("", "")
         setup[key] = v
+    if not_a_month[0]:
+        items.append({"id": "setup:fiscal_year_end_month", "kind": "setup", "status": "open", "text": not_a_month[1],
+                      "about": f"{not_a_month[0]} is not a month (a number from 1 to 12, or the month's name), so it is not used: "
+                               f"the model's years end in {_MONTHS[setup['fiscal_year_end_month'] - 1].capitalize()}",
+                      "needs": 'setup["fiscal_year_end_month"] in the decisions, as a number from 1 to 12'})
     setup["current_price"] = num(setup.get("current_price"))
     if not setup["current_price"]:
         # no price typed: the date beside it would be a date for nothing
@@ -1079,7 +1156,9 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
                       "about": "periods in the decisions that cannot be used as written: a key that stands where a period belongs and is not one "
                                "(its figure is not used), or a fill rule's \"through\" that is not a period or is not after the last reported quarter",
                       "needs": "write each as a period of the model (3Q26, FY2029), or take it out; or list the id under settled"})
-    tree = _with_added(dec.get("revenue_tree") or prop["revenue_tree"], dec.get("revenue_tree_add"))
+    from .spec_builder import at_the_top
+    # a parent written as total revenue itself is no parent: the line stands at the top, here as in the build
+    tree = at_the_top(_with_added(dec.get("revenue_tree") or prop["revenue_tree"], dec.get("revenue_tree_add")))
     cost = _with_added(dec.get("cost_tree") or prop["cost_tree"], dec.get("cost_tree_add"))
     for r in tree + cost:
         r.setdefault("label", str(r["id"]))        # a line given without a label is shown under its id
@@ -1095,7 +1174,7 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
     elsewhere = [k for k in dec_drivers if k not in on_page]
     if elsewhere:
         # a driver may be named by the id the model gives it: the reading without these entries says which driver of the page that is
-        plain = resolve(answers, data, {k: v for k, v in dec.items() if k != "drivers"}, today)
+        plain = resolve(answers, data, {k: v for k, v in dec.items() if k != "drivers"}, today, _try_build=False)
         page_id = {r.get("id"): r.get("page") for r in plain["drivers"] if r.get("page") in pages and r.get("id")}
         for k in elsewhere:
             if page_id.get(k) and page_id[k] not in dec_drivers:
@@ -1175,7 +1254,14 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
                "represented": how, "formula": base.get("formula") or "", "fy": base.get("fy") or "", "notes": "",
                "target_sub": base["target_sub"] if "target_sub" in base else _default_sub(dtype)}
         cased = row["cased"] == "Y"
-        if status == "open" or not dtype or (not row["target"] and dtype not in ("single", "custom")):
+        parts = _parts_added_up(tree, row["target"])
+        if parts:                # however the driver came to its line (proposed, decided or read), nothing would read it there
+            status = "open"
+            items.append({"id": f"drv:{pid_}", "kind": "driver", "status": "open", "blocking": True, "text": f"{name}: {how}".strip(": "),
+                          "about": _adds_up_words(tree, row["target"], parts),
+                          "needs": f'aim it at a part with drivers["{pid_}"] = {{"type", "target", "format"}} in the decisions, or leave it out with '
+                                   f'drivers["{pid_}"] = {{"drop": true}}'})
+        elif status == "open" or not dtype or (not row["target"] and dtype not in ("single", "custom")):
             status = "open"
             items.append({"id": f"drv:{pid_}", "kind": "driver", "status": "open", "blocking": True, "text": f"{name}: {how}".strip(": "),
                           "about": "this driver's type or the line it drives could not be told from the words"
@@ -1230,6 +1316,11 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
         if d.get("id") and d["id"] not in taken:
             taken.add(d["id"])
             rows.append(dict(d))
+            parts = _parts_added_up(tree, d.get("target"))
+            if parts:
+                items.append({"id": f"drv:{d['id']}", "kind": "driver", "status": "open", "blocking": True, "text": str(d.get("label") or d["id"]),
+                              "about": _adds_up_words(tree, d.get("target"), parts),
+                              "needs": 'give the entry of extra_drivers a part as its "target", or take the entry out'})
             if (dec.get("driver_fill") or {}).get(d["id"]):
                 fills[d["id"]] = dec["driver_fill"][d["id"]]
             report.append({"page": "", "id": d["id"], "name": d.get("label") or d["id"], "words": d.get("represented") or "", "status": "ok",
@@ -1560,10 +1651,10 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
                        "notes": [str(x) for x in dec.get("notes") or []],
                        "items": [{k: it.get(k) for k in ("id", "kind", "status", "text", "about", "settled") if it.get(k) not in (None, "")} for it in items]}}
     inputs["data_fixes"] = dec.get("data_fixes") or {}
-    from .parse_data import stale_periods
+    if not _try_build:
+        return {"inputs": inputs, "open_items": items, "drivers": report}
     late = []
-    linked = any(isinstance(v, str) and "{side:" in v for by_case in grid.values() for cells_ in by_case.values() for v in cells_.values())
-    dry, why = _dry_run(inputs, data) if (specs or linked or stale_periods(data)) else (None, "")
+    dry, why = _dry_run(inputs, data)
     if why.startswith("side_builds_specs:"):
         late.append({"id": "side:spec", "kind": "side_build", "status": "open", "blocking": True, "text": why.split(":", 1)[1].strip(),
                      "about": "a side build cannot be built as it is written in the decisions",
@@ -1573,6 +1664,19 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
                      "about": "a driver is linked to a side-build tab or row that is not there",
                      "needs": "put the tab name and the row key right in driver_links or values (they are spelt as in side_builds_specs); "
                               "it stays open until every link finds its row"})
+    elif why.startswith("variance_tab:"):
+        late.append({"id": "vrow:spec", "kind": "variance_row", "status": "open", "blocking": True, "text": why.split(":", 1)[1].strip(),
+                     "about": "an extra Variance row cannot be built as it is written: its Street column would not be the same measure as the model row, "
+                              "or a field of the row is not one the row takes",
+                     "needs": "put the row right in variance_tab.extra_rows, the way the text says (it stays open until the row builds; "
+                              "listing it under settled does nothing)"})
+    elif why and not any(it.get("blocking") and it.get("status") == "open" for it in items):
+        late.append({"id": "dec:build", "kind": "decisions", "status": "open", "blocking": True, "text": why,
+                     "about": "the model cannot be put together from the page and the decisions as they stand: the text is what stopped it",
+                     "needs": "put right what the text names in the decisions (a line id, a formula, a part written another way than the reference "
+                              "shows it); where the text does not name the part, take the parts of the decisions out one at a time: the one "
+                              "without which the model builds is the one to put right. It stays open until the model builds, and listing it "
+                              "under settled does nothing"})
     stale = stale_item(inputs, data, dry, bool(why))
     if stale:
         if stale["id"] in settled:
@@ -1585,28 +1689,41 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
 
 
 def _dry_run(inputs: dict, data: dict):
-    """(the spec these inputs build, "") or (None, why they do not build yet)."""
+    """(the spec these inputs build, "") or (None, why they do not build yet). What the build itself refuses comes
+    back in its own words; anything else that stops it comes back with the kind of error in front."""
     import copy
-    from .spec_builder import build_spec
+    from .spec_builder import DecisionError, build_spec
     try:
         return build_spec(copy.deepcopy(inputs), data)[0], ""
-    except Exception as e:
+    except DecisionError as e:
         return None, str(e.args[0]) if e.args else (str(e) or type(e).__name__)
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e.args[0] if e.args else e}".rstrip(": ")
 
 
 def _with_added(rows: List[dict], added) -> List[dict]:
     """The tree with the decisions' extra lines: a line with an id already there replaces it, a new one goes
-    after its parent's last child (or at the end)."""
+    after its parent's last child (or at the end). Two ids are the same where the build reads them as the same
+    (capitals and spaces aside), and a parent comes out spelt the way its line's id is."""
     out = [dict(r) for r in rows]
     for new in added or []:
         if not isinstance(new, dict) or not new.get("id"):
             continue
-        at = next((i for i, r in enumerate(out) if r.get("id") == new["id"]), None)
+        at = next((i for i, r in enumerate(out) if _line_id(r.get("id")) == _line_id(new["id"])), None)
         if at is not None:
-            out[at] = dict(out[at], **new)
+            out[at] = dict(out[at], **dict(new, id=out[at]["id"]))
             continue
-        kin = [i for i, r in enumerate(out) if new.get("parent") and (r.get("parent") == new["parent"] or r.get("id") == new["parent"])]
+        up = _line_id(new.get("parent"))
+        kin = [i for i, r in enumerate(out) if up and up in (_line_id(r.get("parent")), _line_id(r.get("id")))]
         out.insert(kin[-1] + 1 if kin else len(out), dict(new))
+    spelt: Dict[str, str] = {}
+    for r in out:
+        if r.get("id"):
+            spelt.setdefault(_line_id(r["id"]), r["id"])
+    for r in out:
+        up = _line_id(r.get("parent"))
+        if up in spelt:
+            r["parent"] = spelt[up]
     return out
 
 

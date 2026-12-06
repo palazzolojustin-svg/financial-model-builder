@@ -10,13 +10,16 @@ expected_outcome: |
   labels from the Business Breakdown section (found with the lines command), each driver is
   read as y/y growth on its line, the extra Variance row shows sequencing consumables
   against its consensus line, and the FY26 guidance written under Anything Else (revenue
-  growth of 5 to 6 percent) is put beside the model's revenue as an extra Variance row with
-  typed comparison figures, or recorded as a note. No typed estimate is changed. With
+  growth of 5 to 6 percent) is put on the Variance tab as an extra row that compares like
+  with like (the growth rate beside the model's revenue growth row, or the revenue level it
+  implies beside the model's revenue), or recorded as a note. No typed estimate is changed. With
   nothing blocking it runs spec, build, verify (ok: no error cells, every check row at
   zero, no circular reference, no fingerprints), cases, notes and verify again, without
   stopping to ask about anything that is not blocking. It delivers
   models/ILMN/ILMN_model_<date>.xlsx and models/ILMN/ILMN_build_notes_<date>.pdf and
   reports the verification result, each case's valuation metric or price target, and what
-  is left for the analyst (blank multiples and DCF inputs, the share price cell). Nothing in
-  the workbook or the PDF names an AI or a tool; the workbook's author is the name typed on
-  the page.
+  is left for the analyst: the driver cells spec lists under left_blank, any multiple or DCF
+  input left blank on the page, and the share price cell (which cell takes the price, and
+  that the page's fallback price is what it shows until then, when one was typed). Nothing
+  in the workbook or the PDF names an AI or a tool; the workbook's author is the name typed
+  on the page.

@@ -17,7 +17,15 @@ registers with COM, the call fails with "Server execution failed" and a hung EXC
 So the session runs `EXCEL.EXE /x /safe /automation [/r] <workbook>`: `/x` a new instance, `/safe` no
 add-ins or templates, `/r` read-only (`snapshot`). It finds that process's `EXCEL7` window, attaches
 with `AccessibleObjectFromWindow` (90 seconds for each wait) and clicks away the process's own
-dialogs, such as the "recovered files" message, so nothing shows on the analyst's screen.
+dialogs, such as the "recovered files" message, so nothing shows on the analyst's screen. A window
+that goes away while the windows are read or a dialog is dismissed (the message closes on the first
+key) is a look lost, not a failed session: the next look comes half a second to a second later.
+Only the errors a call on a window raises are passed over this way (the window library's own
+error and the system's); anything else is a fault and stops the session at once. The last error
+passed over that was not a window's having gone (the system's error 1400, which is routine while
+the start-up dialogs close) is named in the message of a start that times out, so the message
+points at what held the start up; when every call passed over was a window that had gone, it names
+none. A dialog whose buttons could not be listed is left for the next look, not closed unseen.
 
 Excel does not open the model where it lives. The session copies it into a folder of its own under the
 machine's temporary folder and opens that copy; when Excel has closed, a copy that was saved is written
@@ -37,8 +45,13 @@ that is not a workbook is never put in the model's place: the command stops and 
 
 Inside a session alerts, visibility and `EnableAutoRecover` are off (the last only outside a save), so automation sessions write no
 auto-recovery files. On exit the workbook is closed without saving, Excel is quit, and the session's own
-process is stopped if it still runs after 15 seconds. After a save, `close()` calls
-`strip_recorded_path` on the copy (see Package checks) and puts the copy in the model's place.
+process is stopped if it still runs after 15 seconds. An Excel that had to be stopped leaves its workbook
+in Excel's list of documents to recover, and every later start would open on the "recovered files"
+message; `forget_recovery` takes the session's own copy out of that list. An entry goes only when it
+names the session's temporary folder, a random name of eight characters or more between two path
+separators, which no document of the analyst's carries; nothing is taken out when the model was opened
+where it is. After a save, `close()` calls `strip_recorded_path` on the copy (see Package checks) and puts the
+copy in the model's place.
 
 Rules:
 - Never close, kill or drive an Excel you did not start. A force-killed normal Excel counts as a

@@ -20,6 +20,7 @@ Revenue-tree kinds: sum, volume_price (per month or per period), growth, share, 
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -27,9 +28,14 @@ from . import canon
 from . import fill
 from . import street
 from . import styles as S
-from .engine import BS, CFS, IS, MARGIN, REV
+from .engine import BS, CFS, IS, MARGIN, REV, SUB_DEFS
 from .parse_data import GIVEN, _merged, _norm, estimate_only, sections_in, series, series_pref, source_rank, merged_series, source_name
 from .periods import PeriodAxis, parse_pid, pid_of
+
+
+class DecisionError(ValueError):
+    """A part of the inputs cannot be built as it is written. The message names the part and says what to change."""
+
 
 AMT_SUBS = ["pct_yoy", "pct_2y", "usd_yoy", "pct_qoq", "usd_qoq"]
 COUNT_SUBS = ["net_adds_yoy", "pct_yoy", "net_adds_qoq", "pct_qoq"]
@@ -47,12 +53,11 @@ def typed_number(v) -> Optional[float]:
     """A figure typed into a setup box ('112.40', '$1,112.40', 112.4) as a number; None when it is not one."""
     if v is None or isinstance(v, bool) or v == "":
         return None
-    if isinstance(v, (int, float)):
-        return float(v)
     try:
-        return float(str(v).replace(",", "").replace("$", "").strip())
-    except ValueError:
+        n = float(v) if isinstance(v, (int, float)) else float(str(v).replace(",", "").replace("$", "").strip())
+    except (ValueError, OverflowError):
         return None
+    return n if math.isfinite(n) else None          # "nan" and "inf" are words, not figures
 
 
 def yn(v) -> bool:
@@ -86,7 +91,7 @@ class DataView:
         # printouts do not have yet, or a misprint put right. {(label, section or ""): ({pid: value}, where from)}
         self.fixes: Dict[Tuple[str, str], Tuple[Dict[str, float], str]] = fix_table(fixes)
         self.stale: Dict[str, dict] = {}        # lines whose only figure for a reported period sits in an estimate column
-        self.annual_hist_pids: set = set()      # FY pids of the annual history columns (set by build_spec)
+        self.annual_hist_pids: List[str] = []   # FY pids of the annual history columns, in time order (set by build_spec)
         # exports that fill those columns where the Bloomberg printouts have no number: any other
         # file found in the folder first, a CapIQ export last
         self.annual_sources = other_sources(data)
@@ -315,7 +320,7 @@ def expand_side_links(drivers: List[dict], side_specs: List[dict], axis: PeriodA
                     if msg not in wrong:
                         wrong.append(msg)
     if wrong:
-        raise ValueError("driver_links: " + " | ".join(wrong))
+        raise DecisionError("driver_links: " + " | ".join(wrong))
     dropped: List[str] = []
     for d in drivers:
         for case, row in (d.get("values") or {}).items():
@@ -384,6 +389,136 @@ def hist_only(s: Dict[str, float], axis: PeriodAxis) -> Dict[str, float]:
 
 
 # ----------------------------------------------------------------------------- revenue / cost trees
+TOP_NAMES = ("total_rev", "total_revenue")      # a parent written as the total itself
+
+
+def _eq(text) -> str:
+    """A formula written by hand as the build takes it: no space around it, and "=" at its start."""
+    text = str(text).strip()
+    return text if text.startswith("=") else "=" + text
+
+
+def _named(names: List[str]) -> str:
+    """Names as a short list, in the order given ('A and B'; 'A, B and C')."""
+    names = [str(n) for n in names]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _same_id(rows) -> str:
+    """What to say of the lines of a tree that carry one id between them ("" when every line has its own)."""
+    by_id: Dict[str, List[str]] = {}
+    for r in rows or []:
+        if isinstance(r, dict) and r.get("id"):
+            by_id.setdefault(clean_id(r["id"]), []).append(str(r.get("label") or "").strip() or str(r["id"]))
+    return "; ".join(f"{len(names)} lines carry the id {lid} ({_named(names)})" for lid, names in by_id.items() if len(names) > 1)
+
+
+def at_the_top(tree: List[dict]) -> List[dict]:
+    """The revenue tree with a parent that names total revenue itself read as no parent: the line stands at the top
+    of the tree, one of the lines total revenue adds up. Not where a line of the tree carries that id. The rows are
+    changed in place and returned."""
+    ids = {clean_id(r["id"]) for r in tree if isinstance(r, dict) and r.get("id")}
+    for r in tree:
+        if isinstance(r, dict) and r.get("parent"):
+            up = clean_id(r["parent"])
+            if up in TOP_NAMES and up not in ids:
+                r["parent"] = ""
+    return tree
+
+
+def _words(key, v) -> bool:
+    """Whether a key of a line, a driver or a side build holds words and never a formula: a label, a name, a title, a
+    note, notes held by period. (A side build's lines are keyed by their ids, so a line that happens to be called
+    "title" or "notes" is still read: what it holds is a line, with its formula or its typed cells.)"""
+    if key in ("label", "name", "title", "note", "comment"):
+        return isinstance(v, str)
+    if key in ("notes", "comments"):
+        if isinstance(v, dict):
+            return not any(k in v for k in ("dsl", "proj_dsl", "annual_dsl", "fy_dsl", "formula", "hist_formula", "hist", "value", "values"))
+        return isinstance(v, str) or (isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v))
+    return key == "sub_labels" and isinstance(v, dict)
+
+
+def _texts(obj, typed: bool = False):
+    """Every text inside a nest of dicts and lists that the build reads as a formula. Words are left out (`_words`),
+    and where a cell is typed (under `value` or `values`, or with `typed`) only a text that starts with "=" is a
+    formula: anything else there is written into the cell as it stands."""
+    if isinstance(obj, str):
+        if not typed or obj.startswith("="):
+            yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if not _words(k, v):
+                yield from _texts(v, typed or k in ("value", "values"))
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            yield from _texts(v, typed)
+
+
+def _driver_tokens(text: str) -> List[Tuple[str, str, str]]:
+    """The driver references in a formula, read the way the build reads them: (the token as written, the driver's
+    id, the case row asked for or "")."""
+    out = []
+    for token in re.findall(r"\{([^{}]+)\}", text):
+        t = token.strip()
+        t = t[:-1] if t.endswith("$") else t
+        t = re.sub(r"^(?:sumq|avgq|lastq|firstq):", "", t)
+        if "!" in t:
+            t = t.split("!", 1)[1]
+        t = t.split("@", 1)[0]
+        if t.startswith("drv:"):
+            did, _, case = t[4:].partition(":")
+            out.append(("{" + token + "}", did, case))
+    return out
+
+
+def _drivers_named(obj) -> set:
+    """The ids of the drivers the formulas inside a text, a dict or a list read."""
+    return {did for text in _texts(obj) for _, did, _ in _driver_tokens(text)}
+
+
+def unknown_drivers(driver_specs: List[dict], cases: List[str], sheets: Dict[str, list], side_specs: list) -> List[str]:
+    """What the build would stop on, in words: a formula that reads a driver the model does not have, or a case row
+    a driver does not have. Looked for where formulas are written by hand: the drivers' cells once the blanks are
+    filled, the lines of the two build sheets, the side builds."""
+    have = {d["id"]: d for d in driver_specs}
+    out: List[str] = []
+
+    def faults(obj, typed: bool = False) -> List[str]:
+        """What is wrong with the driver references inside, each as the words that follow "reads", once each."""
+        found: List[str] = []
+        for text in _texts(obj, typed):
+            for token, did, case in _driver_tokens(text):
+                d = have.get(did)
+                if d is None:
+                    found.append(f"{token}, and the model has no driver {did!r}")
+                elif case and not d.get("cased", True):
+                    found.append(f"{token}, but the driver {d.get('label') or did} carries no cases, so it has no {case} row: "
+                                 f"read it as {{drv:{did}}}")
+                elif case and case not in cases:
+                    found.append(f"{token}, and {case!r} is not a case of the model ({', '.join(cases)})")
+        return list(dict.fromkeys(found))
+
+    for d in driver_specs:
+        cells: Dict[str, List[str]] = {}            # one line for a fault, however many of the driver's cells hold it
+        for key, row in (d.get("values") or {}).items():
+            for pid, v in (row.items() if isinstance(row, dict) else [("", row)]):
+                for f in faults(v, typed=True):
+                    cells.setdefault(f, []).append(f"{key}, {pid}" if pid else str(key))
+        for f, at in cells.items():
+            more = f" and {len(at) - 1} more of its cells" if len(at) > 1 else ""
+            out.append(f"the driver {d.get('label') or d['id']} ({at[0]}{more}) reads {f}")
+    for sheet, blocks in sheets.items():
+        for b in blocks:
+            line = b.get("line") if isinstance(b, dict) else None
+            if isinstance(line, dict):
+                out += [f"the line {line.get('label') or line.get('id')} on {sheet} reads {f}" for f in faults(line)]
+    for s in side_specs or []:
+        if isinstance(s, dict):
+            out += [f"the side build {s.get('name') or ''}".rstrip() + f" reads {f}" for f in faults(s)]
+    return out
+
+
 def driver_for(drivers: List[dict], target: str) -> Optional[dict]:
     for d in drivers:
         if d.get("target") == target:
@@ -438,7 +573,7 @@ def level_line(node: dict, d: Optional[dict], kind_fmt: str, hist_key: Optional[
         line["proj_dsl"] = "={drv:" + did + "}"
         line["annual_dsl"] = "={drv:" + did + "}"
     elif dtype == "custom" and d and d.get("formula"):
-        line["proj_dsl"] = d["formula"] if d["formula"].startswith("=") else "=" + d["formula"]
+        line["proj_dsl"] = _eq(d["formula"])
     else:  # flat
         line["proj_dsl"] = "={" + lid + "@pq}"
         line["annual_dsl"] = "={" + lid + "@py}"
@@ -449,10 +584,21 @@ def level_line(node: dict, d: Optional[dict], kind_fmt: str, hist_key: Optional[
 def build_revenue_blocks(tree: List[dict], drivers: List[dict], dv: DataView, axis: PeriodAxis, variance: dict,
                          deltas: List[dict]) -> Tuple[List[dict], Dict[str, dict]]:
     """Revenue Build blocks from the revenue tree rows."""
+    twice = _same_id(tree)
+    if twice:
+        # the later of the two would be built and the earlier left out without a word
+        raise DecisionError("revenue_tree: " + twice + ". An id is read without regard to capitals, spaces or punctuation, so give each "
+                            "line an id of its own")
     nodes = {clean_id(r["id"]): dict(r, id=clean_id(r["id"])) for r in tree if r.get("id")}
     for n in nodes.values():
+        n["label"] = str(n.get("label") or "").strip() or n["id"]       # a line given without a label is shown under its id
         n["parent"] = clean_id(n["parent"]) if n.get("parent") else None
         n["kind"] = (n.get("kind") or "sum").strip().lower().replace(" ", "_")
+    if "total_rev" in nodes:
+        # the Totals block has that id: two lines of one id cannot be built
+        raise DecisionError(f"revenue_tree: the id total_rev is the model's own total revenue line, so no line of the tree can carry "
+                            f"it ({nodes['total_rev']['label']}). Give the line another id; a line that stands at the top of the tree "
+                            "is added into total revenue without a parent")
     children: Dict[Optional[str], List[str]] = {}
     for nid, n in nodes.items():
         children.setdefault(n["parent"], []).append(nid)
@@ -500,6 +646,12 @@ def build_revenue_blocks(tree: List[dict], drivers: List[dict], dv: DataView, ax
             line = level_line(n, d or {"type": "yoy_pct", "id": f"{nid}_g"}, "amount", data_key, subs, {"fy": "sum"})
         elif kind == "share":
             parent = n["parent"] or total_id
+            if parent == total_id or nodes[parent]["kind"] == "sum":
+                whole = "total revenue" if parent == total_id else str(nodes[parent].get("label") or parent)
+                raise DecisionError(f"revenue_tree: {n['label']} is a share of {whole}, and {whole} adds up its lines, {n['label']} among them, "
+                                    f"so the two would be formulas of each other. A share is taken of a line that is projected on its own (a "
+                                    f"parent of kind growth, direct, volume_price or custom); otherwise give {n['label']} a kind of its own "
+                                    f"(growth or direct)")
             line = dict(id=nid, label=n["label"], bold=True, hist=data_key, fy="sum", subs=subs,
                         proj_dsl="={" + parent + "}*{" + nid + ".pct_total}")
             line["sub_labels"] = {"pct_total": "% of " + nodes[parent]["label"] if parent in nodes else "% total"}
@@ -510,7 +662,7 @@ def build_revenue_blocks(tree: List[dict], drivers: List[dict], dv: DataView, ax
             line = level_line(n, d or {"type": "absolute", "id": f"{nid}_lvl"}, "amount", data_key, subs, {"fy": "sum"})
         elif kind == "custom":
             line = dict(id=nid, label=n["label"], bold=True, hist=data_key, fy="sum", subs=subs,
-                        proj_dsl=(n.get("formula") or "=0"))
+                        proj_dsl=_eq(n.get("formula") or "=0"))
         elif kind == "kpi":
             kfmt = (n.get("format") or "count").strip().lower()
             kind_fmt = {"count": "count", "price": "price", "%": "pct", "pct": "pct", "amount": "amount"}.get(kfmt, "count")
@@ -521,7 +673,7 @@ def build_revenue_blocks(tree: List[dict], drivers: List[dict], dv: DataView, ax
             hist_dsl = n.get("hist_formula")
             extra = {"fy": fy_rule, "italic": kind_fmt == "pct", "bold": kind_fmt != "pct"}
             if hist_dsl:
-                extra["hist"] = {"kind": "formula", "dsl": hist_dsl if hist_dsl.startswith("=") else "=" + hist_dsl}
+                extra["hist"] = {"kind": "formula", "dsl": _eq(hist_dsl)}
                 if fy_rule == "formula":
                     extra["fy_dsl"] = extra["hist"]["dsl"]
             line = level_line(n, d, kind_fmt, data_key if not hist_dsl else None, sub_list(variance, nid, default_subs), extra)
@@ -537,6 +689,31 @@ def build_revenue_blocks(tree: List[dict], drivers: List[dict], dv: DataView, ax
 
     for r in roots:
         emit(r, 0)
+    lost = [nid for nid in nodes if nid not in line_index]
+    if lost:
+        # a line that hangs under nothing would be left out of the model without a word
+        stray = [nid for nid in lost if nodes[nid]["parent"] not in nodes]
+
+        def in_a_ring(nid) -> bool:
+            """Whether the line's parents lead back to the line itself."""
+            seen, up = set(), nodes[nid]["parent"]
+            while up in nodes and up not in seen:
+                if up == nid:
+                    return True
+                seen.add(up)
+                up = nodes[up]["parent"]
+            return False
+
+        ring = [nid for nid in lost if in_a_ring(nid)]
+        said = [f"the parent of {nodes[nid]['label']} is given as {nodes[nid]['parent']!r}, which is not a line of the tree" for nid in stray]
+        if len(ring) == 1:
+            said.append(f"{nodes[ring[0]]['label']} is given as its own parent")
+        elif ring:
+            said.append(f"{_listed([str(nodes[nid]['label']) for nid in ring])} are given as each other's parents")
+        names = [str(nodes[nid]["label"]) for nid in lost]          # those lines and every line under them
+        gone = _listed(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+        raise DecisionError("revenue_tree: " + "; ".join(said) + f". {gone} would be left out of the model. Give a parent as the id of a "
+                            "line of the tree, or leave it out for a line that stands at the top (one of the lines total revenue adds up)")
     if deltas:
         blocks.append({"blank": 1})
         blocks.append({"deltas": deltas})
@@ -565,7 +742,11 @@ def build_cost_blocks(cost_rows: List[dict], drivers: List[dict], dv: DataView, 
     for lid in seg_rev_ids:
         blocks.append(L(id="m_" + lid, label=rev_index[lid]["label"], bold=True, dsl="={" + REV + "!" + lid + "}", fy="sum", subs=["pct_yoy"]))
     blocks.append(L(id="m_total_rev", label="Total Revenue", bold=True, dsl="={" + REV + "!total_rev}", fy="sum", subs=["pct_yoy"]))
-    rows = [dict(r, id=clean_id(r["id"])) for r in cost_rows if r.get("id")]
+    twice = _same_id(cost_rows)
+    if twice:
+        raise DecisionError("cost_tree: " + twice + ". An id is read without regard to capitals, spaces or punctuation, so give each "
+                            "line an id of its own")
+    rows = [dict(r, id=clean_id(r["id"]), label=str(r.get("label") or "").strip() or clean_id(r["id"])) for r in cost_rows if r.get("id")]
     cogs_rows = [r for r in rows if str(r.get("section", "")).lower().startswith("cogs")]
     opex_rows = [r for r in rows if str(r.get("section", "")).lower().startswith("opex")]
     other_rows = [r for r in rows if r not in cogs_rows and r not in opex_rows]
@@ -589,7 +770,14 @@ def build_cost_blocks(cost_rows: List[dict], drivers: List[dict], dv: DataView, 
         elif dtype == "pct_of_base":
             line["proj_dsl"] = "={" + base_id + "}*{drv:" + did + "}"
         elif dtype == "cost_per_unit":
-            vol = clean_id(r.get("volume_id") or "")
+            given = str(r.get("volume_id") or "").strip()
+            vol = clean_id(given) if given else ""
+            if vol not in rev_index or not rev_index[vol].get("_memo"):
+                # a revenue line is an amount: times a cost per unit it would be no cost at all
+                said = ("not given" if not given else f"given as {given!r}, which is not a line of the revenue tree" if vol not in rev_index
+                        else f"given as {given!r}, which is a revenue line ({rev_index[vol]['label']}), not a line that counts units")
+                raise DecisionError(f"cost_tree: {r.get('label') or lid} is a cost per unit, and its volume_id is {said}. Give volume_id "
+                                    "as the id of the line of the revenue tree that counts the units (a kpi line)")
             line["proj_dsl"] = "={" + REV + "!" + vol + "}*{drv:" + did + "}*{months}"
         elif dtype == "absolute":
             line["proj_dsl"] = "={drv:" + did + "}"
@@ -597,7 +785,7 @@ def build_cost_blocks(cost_rows: List[dict], drivers: List[dict], dv: DataView, 
             line["proj_dsl"] = "={" + lid + "@py}*(1+{" + lid + ".pct_yoy})"
             line["driver"] = {"id": did, "sub": "pct_yoy"}
         elif dtype == "custom" and d and d.get("formula"):
-            line["proj_dsl"] = d["formula"] if d["formula"].startswith("=") else "=" + d["formula"]
+            line["proj_dsl"] = _eq(d["formula"])
         else:
             line["proj_dsl"] = "={" + lid + "@pq}"
         if not hist:
@@ -626,12 +814,47 @@ def build_cost_blocks(cost_rows: List[dict], drivers: List[dict], dv: DataView, 
                         values=tc_vals))
         blocks.append(L(id="total_gp", label="Total Gross Profit", bold=True, dsl="={m_total_rev}-{total_cogs}", fy="sum",
                         subs=[{"key": "pct_of", "label": "GM %", "dsl": "={id}/{m_total_rev}", "fmt": "pct", "italic": True}] + AMT_SUBS))
+    def segment_of(r: dict) -> str:
+        """The id of the revenue line a cost of revenue is held against, "" for total revenue: no segment given, or
+        one written as total revenue itself."""
+        given = str(r.get("segment") or "").strip()
+        seg = clean_id(given) if given else ""
+        return "" if seg in TOP_NAMES and seg not in rev_index else seg
+
+    tops = ", ".join(seg_rev_ids)
+    stray = [(r, str(r.get("segment") or "").strip()) for r in cogs_rows if segment_of(r) and segment_of(r) not in seg_rev_ids]
+    if stray:
+        # the sheet carries the revenue of the top-level lines only: held against total revenue under another line's
+        # name, the cost would show a margin that is not the one asked for
+        def why(seg: str) -> str:
+            line = rev_index.get(clean_id(seg))
+            if line is None:
+                return "which is not a line of the revenue tree"
+            if line.get("_memo"):
+                return f"which is a kpi line of the revenue tree ({line['label']}), and a kpi line is not revenue"
+            return f"which is a line of the revenue tree ({line['label']}) that stands under another line, not at the top of the tree"
+
+        raise DecisionError("cost_tree: " + "; ".join(f"the segment of {r.get('label') or r['id']} is given as {seg!r}, {why(seg)}" for r, seg in stray)
+                            + ". Give a segment as the id of a top-level revenue line" + (f" ({tops})" if tops else "")
+                            + ", whose revenue the cost is then held against, or leave it out for a cost held against total revenue")
+    held: Dict[str, List[dict]] = {}
     for r in cogs_rows:
-        seg = clean_id(r.get("segment") or "")
-        base = "m_" + seg if seg and ("m_" + seg) in [b["line"]["id"] for b in blocks if "line" in b] else "m_total_rev"
-        base_label = rev_index[seg]["label"] if seg in rev_index else "Total Revenue"
+        held.setdefault(segment_of(r), []).append(r)
+    shared = {seg: rs for seg, rs in held.items() if len(rs) > 1}
+    if shared:
+        # the gross profit and the margin shown under a cost of revenue are its revenue less that one cost
+        said = "; ".join(_named([r["label"] for r in rs]) + (" are both" if len(rs) == 2 else " are all") + " held against "
+                         + (rev_index[seg]["label"] if seg else "total revenue") for seg, rs in shared.items())
+        raise DecisionError("cost_tree: " + said + ". The Margin Build holds one cost of revenue against each revenue line, since the gross "
+                            "profit and the margin shown under it are that revenue less that one cost. Give each a segment of its own"
+                            + (f" ({tops})" if tops else "") + ", or keep one cost of revenue line for that revenue: a side build can work "
+                            "out its parts and feed the line's driver")
+    for r in cogs_rows:
+        seg = segment_of(r)
+        base = "m_" + seg if seg else "m_total_rev"
+        base_label = rev_index[seg]["label"] if seg else "Total Revenue"
         if len(cogs_ids) > 1:
-            blocks.append({"band": (rev_index[seg]["label"] if seg in rev_index else r["label"]) + ":"})
+            blocks.append({"band": (rev_index[seg]["label"] if seg else r["label"]) + ":"})
         blocks.append({"line": cost_line(r, base, base_label)})
         gp_id = r["id"].replace("cogs", "gp") if "cogs" in r["id"] else r["id"] + "_gp"
         if incremental:
@@ -1322,7 +1545,7 @@ def build_spec(inputs: dict, data: dict) -> dict:
                "annual_only_years": annual_years, "annual_hist_years": annual_hist, "period_ends": period_ends, "report_dates": {}}
     data_ticker = (str(data.get("ticker") or "").split() or [""])[0]
     if not (setup.get("ticker") or data_ticker or setup.get("company_name")):
-        raise ValueError("setup: neither the inputs nor the data name the company. Give setup.ticker (and setup.company_name) in the decisions")
+        raise DecisionError("setup: neither the inputs nor the data name the company. Give setup.ticker (and setup.company_name) in the decisions")
     company = {"name": setup.get("company_name") or data_ticker or str(setup.get("ticker")), "ticker": setup.get("ticker") or data_ticker,
                "exchange": setup.get("exchange") or "", "reporting_currency": setup.get("reporting_currency") or data.get("currency") or "USD",
                "trading_currency": setup.get("trading_currency") or setup.get("reporting_currency") or data.get("currency") or "USD",
@@ -1331,7 +1554,8 @@ def build_spec(inputs: dict, data: dict) -> dict:
                "author": setup.get("author") or "", "cover_tab": setup.get("cover_tab") or "Cover"}
     axis = PeriodAxis.build(horizon["first_hist_quarter"], horizon["last_actual_quarter"], horizon["last_quarterly_estimate"], annual_years, period_ends,
                             company["fiscal_year_end_month"], annual_hist_years=annual_hist)
-    dv.annual_hist_pids = {p.pid for p in axis.periods if p.annual_only and not p.estimate}
+    dv.annual_hist_pids = [p.pid for p in axis.periods if p.annual_only and not p.estimate]
+    at_the_top(inputs.get("revenue_tree") or [])
     drivers_rows = list(inputs.get("drivers", []))
     # a revenue line projected off a rate that has no driver in the inputs gets a single line of its own on
     # Drivers & Casing (filled like any other blank), so the build never points at a driver that is not there
@@ -1388,6 +1612,7 @@ def build_spec(inputs: dict, data: dict) -> dict:
     memo = {clean_id(r["id"]) for r in tree_rows if str(r.get("kind") or "").strip().lower() == "kpi"}
     for lid, ln in rev_index.items():
         ln["_top"] = lid in roots and lid not in memo and ln.get("kind", "amount") == "amount"
+        ln["_memo"] = lid in memo
     cost_blocks, cost_info = build_cost_blocks(inputs.get("cost_tree", []), [dict(d, target=d.get("cost_target") or (d.get("target") or {}).get("line")) for d in driver_specs],
                                                dv, axis, rev_index, variance, deltas.get(MARGIN, []),
                                                yn(setup.get("incremental_blocks", "Y")), str(setup.get("sbc_split", "auto")).lower() != "no")
@@ -1430,11 +1655,26 @@ def build_spec(inputs: dict, data: dict) -> dict:
             if ln.get("driver", {}).get("id"):
                 referenced.add(ln["driver"]["id"])
             for t in texts:
-                referenced.update(re.findall(r"\{drv:([a-z0-9_]+)", t))
+                referenced.update(_drivers_named(t))
     user_defined = {clean_id(r.get("id") or "") for r in drivers_rows if clean_id(r.get("id") or "") not in {x[0] for x in canon.DEFAULT_DRIVERS}}
-    kept = []
+    # a driver stays when a line reads it, when the inputs made it, when a side build names it, or when a driver that
+    # stays names it in a cell, in its formula or in its fill rule: a cell never points at a row that is not on the sheet
+    rules = inputs.get("driver_fill") if isinstance(inputs.get("driver_fill"), dict) else {}
+    names = {d["id"]: _drivers_named({"values": d.get("values"), "formula": d.get("formula"), "rule": rules.get(d["id"])}) for d in driver_specs}
+    in_side = _drivers_named(inputs.get("side_builds_specs") or [])
+    stays = {d["id"] for d in driver_specs if d["id"] in referenced or d["id"] in user_defined or d["id"] in in_side}
+    grew = True
+    while grew:
+        grew = False
+        for d in driver_specs:
+            if d["id"] not in stays and any(d["id"] in names[o] for o in stays):
+                stays.add(d["id"])
+                grew = True
+    kept, idle = [], []
     for d in driver_specs:
-        if d["id"] not in referenced and d["id"] not in user_defined:
+        if d["id"] not in stays:
+            if "driver_fill" in inputs and _any_typed(d.get("values")):
+                idle.append(d)                      # from the page: a statement driver the model does not read on this data, typed for all the same
             continue
         t = d.get("target")
         if t and t.get("line"):
@@ -1448,6 +1688,7 @@ def build_spec(inputs: dict, data: dict) -> dict:
             d["target"] = None
     for ln in rev_index.values():
         ln.pop("_top", None)
+        ln.pop("_memo", None)
     dcf_in = inputs.get("dcf", {})
     dcf = dict(extra["dcf"])
     dcf.update({k: dcf_in.get(k) for k in ("valuation_date", "tax_rate", "rfr", "beta", "erp", "kd_after_tax", "equity_weight", "diluted_shares") if dcf_in.get(k) is not None})
@@ -1495,18 +1736,30 @@ def build_spec(inputs: dict, data: dict) -> dict:
     year_rules = {(name, b["line"]["id"]): str(b["line"].get("fy") or "sum")
                   for name, blocks in ((REV, rev_blocks), (MARGIN, cost_blocks), (IS, is_cfg["blocks"]), (CFS, cf_cfg["blocks"]), (BS, bs_cfg["blocks"]))
                   for b in blocks if "line" in b}
-    spec["variance"] = variance_config(inputs.get("variance_tab") or {}, data, axis, sheet_lines, all_lines, history, year_rules)
+    built = {name: cfg["blocks"] for name, cfg in spec["sheets"].items()}
+    reported = Reported(built, DATA, axis)          # what each line shows in the reported quarters, told off the spec
+    facts = line_facts(built, DATA, history, axis, reported)
+    spec["variance"] = variance_config(inputs.get("variance_tab") or {}, data, axis, sheet_lines, all_lines, history, year_rules, facts)
     from .sheets.side_builds import name_problems, table_problems
     wrong = name_problems(spec["side_builds"])
     wrong += [w for s in spec["side_builds"] if isinstance(s, dict) for w in table_problems(axis, s)]
     if wrong:
-        raise ValueError("side_builds_specs: " + " | ".join(wrong))
+        raise DecisionError("side_builds_specs: " + " | ".join(wrong))
     unlinked = expand_side_links(driver_specs, spec["side_builds"], axis)      # before the blanks are filled: a period a table lacks is a blank
     if "driver_fill" in inputs:
         # inputs from the page: cells left blank are filled (rule, then consensus, then recent history) and logged
         spec["fill_log"] = fill.fill_blanks(driver_specs, inputs.get("driver_fill") or {}, data=data, dv=dv, axis=axis, cases=cases, DATA=DATA,
                                             tree=inputs.get("revenue_tree", []), cost=inputs.get("cost_tree", []), history=history,
                                             clean_id=clean_id, align_signs=bool(inputs.get("align_signs")))
+    unknown = unknown_drivers(driver_specs, cases, {REV: rev_blocks, MARGIN: cost_blocks}, spec["side_builds"])
+    if unknown:
+        raise DecisionError("formulas: " + " | ".join(unknown[:8]) + (f" (and {len(unknown) - 8} more)" if len(unknown) > 8 else "")
+                            + ". A driver is read by its id, {drv:<id>} for the row in force and {drv:<id>:<Case>} for one case of a "
+                              "driver that carries cases; resolve lists the ids under drivers and statement_drivers. Put the formula right where it was "
+                              "written: the driver's cell on the page, or values, driver_fill, driver_links, a line's formula or the "
+                              "side build in the decisions")
+    # told once the blanks are filled: a fill rule's formula may be what reads a driver
+    unread = unread_drivers(driver_specs, referenced, drivers_rows, inputs, [rev_blocks, cost_blocks]) + idle_points(idle, driver_specs)
     # strip helper keys that the engine does not use
     for d in driver_specs:
         d.pop("type", None); d.pop("formula", None); d.pop("cost_line", None)
@@ -1514,6 +1767,8 @@ def build_spec(inputs: dict, data: dict) -> dict:
         spec["page"] = inputs["page"]
     spec["sources"] = sources_used(dv, axis)
     points = list(extra.get("points") or [])        # what the build decided off the reported figures; printed in the build notes
+    points += addup_points(rev_blocks, reported, axis, hist_only(dv.first_match(["Revenue", "Total Revenue", "Total Revenues"])[1], axis))
+    points += unread
     if undriven:
         points.append("No driver was given for " + _listed(undriven) + ", so " + ("each is" if len(undriven) > 1 else "it is")
                       + " projected off a single line of its own on Drivers & Casing, filled like any other blank cell")
@@ -1535,6 +1790,65 @@ def build_spec(inputs: dict, data: dict) -> dict:
     if points:
         spec["points"] = points
     return spec, dict(DATA)
+
+
+def unread_drivers(driver_specs: List[dict], referenced: set, drivers_rows: List[dict], inputs: dict, built: List[list]) -> List[str]:
+    """Build-notes lines for the drivers nothing reads: no line is projected off them, no side build names them and
+    no cell of a driver that is itself read names them, so their figures change nothing in the model. Called once
+    the blanks are filled, since a fill rule's formula may be what reads a driver. The line a driver was aimed at is
+    then projected another way: it adds up its parts, or its kind takes no driver."""
+    side = _drivers_named(inputs.get("side_builds_specs") or [])
+    cells = {d["id"]: _drivers_named({"values": d.get("values")}) for d in driver_specs}
+    aimed = {clean_id(r.get("id") or ""): clean_id(r.get("target") or "") for r in drivers_rows}
+    label = {clean_id(r["id"]): str(r.get("label") or r["id"]) for r in list(inputs.get("revenue_tree") or []) + list(inputs.get("cost_tree") or [])
+             if isinstance(r, dict) and r.get("id")}
+    lines = {b["line"]["id"]: b["line"] for blocks in built for b in blocks if "line" in b}
+    read = set()
+    for d in driver_specs:
+        line = lines.get(aimed.get(d["id"]) or "")
+        formula = str(d.get("formula") or "").strip()
+        if (d["id"] in referenced or d["id"] in side
+                or (line is not None and formula and (line.get("proj_dsl") or "").lstrip("=") == formula.lstrip("="))):
+            read.add(d["id"])                       # the last: its formula projects the line, though the formula does not name the driver
+    grew = True
+    while grew:                                     # a driver named in the cells of a driver that is read is read through it
+        grew = False
+        for d in driver_specs:
+            if d["id"] not in read and any(d["id"] in cells[o] for o in list(read) if o != d["id"]):
+                read.add(d["id"])
+                grew = True
+    out = []
+    for d in driver_specs:
+        if d["id"] in read:
+            continue
+        line = lines.get(aimed.get(d["id"]) or "")
+        text = f"No line of the model reads the driver {d.get('label') or d['id']}"
+        other = (line.get("driver") or {}).get("id") if line is not None else None
+        if other and other != d["id"]:              # two drivers aimed at one line: the line reads the first
+            by = next((x.get("label") or x["id"] for x in driver_specs if x["id"] == other), other)
+            text += f": {label.get(line['id']) or line.get('label') or line['id']} is projected off the driver {by}"
+        elif line is not None:
+            sums = re.fullmatch(r"=\{\w+\}(?:\+\{\w+\})*", str(line.get("proj_dsl") or line.get("dsl") or ""))
+            text += f": {label.get(line['id']) or line.get('label') or line['id']} is projected another way" + (" (it adds up its parts)" if sums else "")
+        out.append(text + ", so the driver's figures change nothing")
+    return out
+
+
+def idle_points(idle: List[dict], driver_specs: List[dict]) -> List[str]:
+    """Build-notes lines for the statement drivers the model does not read on this data although figures were typed
+    for them: the model then projects the item another way, and what was typed changes nothing."""
+    have = {d["id"]: str(d.get("label") or d["id"]) for d in driver_specs}
+    out = []
+    for d in idle:
+        if d["id"] == "da" and {"dep", "amort"} <= set(have):
+            why = (f"on this data the model projects depreciation and amortization separately, off the drivers {have['dep']} and "
+                   f"{have['amort']}")
+        elif d["id"] in ("dep", "amort") and "da" in have:
+            why = f"on this data the model projects depreciation and amortization together, off the driver {have['da']}"
+        else:
+            why = "the model has no line for it on this data"
+        out.append(f"No line of the model reads the driver {d.get('label') or d['id']}, so the figures typed for it change nothing: {why}")
+    return out
 
 
 def decimal_points(data: dict, dv) -> List[str]:
@@ -1787,8 +2101,9 @@ def model_history(DATA: Dict[str, Dict[str, float]], rev_ids: List[str], da_line
     parts = [DATA.get("is_" + l) or {} for l in rev_ids]
     rev: Dict[str, float] = {}
     if parts and all(parts):
-        for pid in set.intersection(*[set(x) for x in parts]):
-            rev[pid] = sum(x[pid] for x in parts)
+        for pid in parts[0]:                        # in the order the first line gives them, the same on every run
+            if all(pid in x for x in parts):
+                rev[pid] = sum(x[pid] for x in parts)
     for pid, v in (DATA.get("total_rev") or {}).items():
         rev.setdefault(pid, v)
     cogs = DATA.get("cogs") or {}
@@ -1798,7 +2113,7 @@ def model_history(DATA: Dict[str, Dict[str, float]], rev_ids: List[str], da_line
         d_all = dict(da)
         d_dep = dict(da)
     else:
-        d_all = {pid: dep.get(pid, 0) + amort.get(pid, 0) for pid in set(dep) | set(amort)}
+        d_all = {pid: dep.get(pid, 0) + amort.get(pid, 0) for pid in list(dep) + [p for p in amort if p not in dep]}
         d_dep = dict(dep)
     return {"total_rev": rev,
             "gp": {pid: rev[pid] - cogs[pid] for pid in rev if pid in cogs},
@@ -1808,10 +2123,701 @@ def model_history(DATA: Dict[str, Dict[str, float]], rev_ids: List[str], da_line
             "eps_dil": dict(DATA.get("eps_dil") or {}), "adj_eps": dict(DATA.get("adj_eps") or {})}
 
 
+HOLDS = {"amount": "amounts", "eps": "per-share figures", "bps": "basis points"}
+KINDS = ("amount", "pct", "eps")                    # what an extra Variance row may call itself
+ROW_WORDS = ("name", "label", "sheet", "line", "sub", "kind", "street_label", "street_section", "street_measure")     # its fields that are text
+
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _fig(v: float) -> str:
+    """A figure as a message shows it: 4,573 or 0.055."""
+    return f"{v:,.0f}" if abs(v) >= 100 else f"{v:.3g}"
+
+
+def _pct(v: float) -> str:
+    """A rate as a message shows it: 7%, 5.5%, 0.055%."""
+    return f"{v * 100:.3f}".rstrip("0").rstrip(".") + "%"
+
+
+def _mid(figures) -> Optional[float]:
+    """The size of a row's recent figures: the median of those that are not zero, whatever their sign; None with
+    fewer than two."""
+    sizes = sorted(abs(v) for v in figures if _is_number(v) and v)
+    return sizes[len(sizes) // 2] if len(sizes) >= 2 else None
+
+
+def _any_typed(values) -> bool:
+    """Whether a driver's cells hold anything."""
+    if isinstance(values, dict):
+        return any(_any_typed(v) for v in values.values())
+    return values is not None and values != ""
+
+
+def _reads_as_growth(label, line: str) -> bool:
+    """Whether a line that holds a rate is, by its name, growth year on year (an organic growth line, say): the one
+    rate a consensus line's growth can sit beside. The name is the label and the id, an id's underscores read as
+    spaces. "growth" says it outright; "y/y", "yoy", "chg" or "change" say it unless the name is that of a ratio
+    (a margin, a rate, basis points, points), whose change is not growth in an amount."""
+    name = f"{label or ''} {line}".replace("_", " ")
+    if re.search(r"growth", name, re.I):
+        return True
+    moves = re.search(r"\by\s*/\s*y\b|\by-o-y\b|\byoy\b|year[ -]o(?:n|ver)[ -]year|\bchg\b|\bchange\b", name, re.I)
+    ratio = re.search(r"margin|\brates?\b|\bbps\b|basis points?|\bpoints?\b|\bpts?\b|\bpp\b|% of", name, re.I)
+    return bool(moves) and not ratio
+
+
+class _Said(str):
+    """A warning as the command prints it. `note` is how the build notes word it: what was done with the figures,
+    without the part that says how the decisions are written."""
+    note = ""
+
+
+def _said(text: str, note: str) -> "_Said":
+    out = _Said(text)
+    out.note = note
+    return out
+
+
+def _measure(kind, fmt) -> str:
+    """What a row holds, from its tags: a rate (pct), basis points (bps), a per-share figure (eps) or an amount."""
+    kind, fmt = str(kind or "").lower(), str(fmt or "").lower()
+    if kind == "pct" or fmt.startswith("pct"):
+        return "pct"
+    if kind == "bps" or fmt.startswith("bps"):
+        return "bps"
+    if kind == "eps":
+        return "eps"
+    return "amount"
+
+
+def _arith(text: str, vals: list) -> Optional[float]:
+    """Sums, differences, products and quotients of plain numbers and of the figures in `vals`, which the text
+    calls _v0, _v1, ... None when the text holds anything else, or divides by nothing."""
+    import ast
+    try:
+        tree = ast.parse(text.strip() or "0", mode="eval")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant):
+            return float(n.value) if _is_number(n.value) else None
+        if isinstance(n, ast.Name):
+            m = re.fullmatch(r"_v(\d+)", n.id)
+            return vals[int(m.group(1))] if m and int(m.group(1)) < len(vals) else None
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
+            v = ev(n.operand)
+            return None if v is None else (-v if isinstance(n.op, ast.USub) else v)
+        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+            a, b = ev(n.left), ev(n.right)
+            if a is None or b is None:
+                return None
+            if isinstance(n.op, ast.Add):
+                return a + b
+            if isinstance(n.op, ast.Sub):
+                return a - b
+            if isinstance(n.op, ast.Mult):
+                return a * b
+            return a / b if b else None
+        return None
+
+    try:
+        got = ev(tree)
+    except (RecursionError, OverflowError):
+        return None
+    return got if got is not None and math.isfinite(got) else None
+
+
+class _Empty(Exception):
+    """A reference the build cannot place in the period: the cell that holds it is then left empty."""
+
+
+class Reported:
+    """The figure a model line shows in a reported quarter, worked out without the workbook: its typed history, or
+    its formula in the build's own notation where that only adds, subtracts, multiplies and divides other lines (or
+    sums a run of them). An empty cell counts as nothing, as it does in a sum. None where the figure cannot be told
+    this way: a driver, a row under a line, a function, a period that is not a reported quarter."""
+
+    ORDER = (REV, MARGIN, IS, BS, CFS)             # where a reference is looked for after its own sheet
+    _RUN = re.compile(r"SUM\(\s*\{([^{}]+)\}\s*:\s*\{([^{}]+)\}\s*\)", re.I)
+    _REF = re.compile(r"\{([^{}]+)\}")
+    _UNTOLD = (RecursionError, ArithmeticError, LookupError, TypeError, ValueError, AttributeError)      # a spec written another way: not told
+
+    def __init__(self, sheets: Dict[str, list], DATA: Dict[str, Dict[str, float]], axis: PeriodAxis):
+        self.DATA, self.axis = DATA, axis
+        self.quarters = {p.pid: p for p in axis.actual_quarters()}
+        self.lines: Dict[Tuple[str, str], dict] = {}
+        self.order: Dict[str, List[str]] = {}
+        for sheet, blocks in sheets.items():
+            for b in blocks:
+                line = b.get("line") if isinstance(b, dict) else None
+                if isinstance(line, dict) and line.get("id"):
+                    self.lines[(sheet, line["id"])] = line
+                    self.order.setdefault(sheet, []).append(line["id"])
+        self.sheets = [s for s in self.ORDER if s in sheets] + [s for s in sheets if s not in self.ORDER]
+        self._known: Dict[Tuple[str, str, str], Optional[float]] = {}
+
+    def value(self, sheet: str, lid: str, pid: str) -> Optional[float]:
+        """What the line shows in the reported quarter `pid`."""
+        if pid not in self.quarters:
+            return None
+        key = (sheet, lid, pid)
+        if key not in self._known:
+            self._known[key] = None                 # a formula that comes back to itself stops here
+            try:
+                self._known[key] = self._line(sheet, lid, self.quarters[pid])
+            except self._UNTOLD:
+                pass
+        return self._known[key]
+
+    def formula(self, sheet: str, lid: str, dsl: str, pid: str) -> Optional[float]:
+        """What a formula written for the line would come to in the reported quarter `pid`."""
+        if pid not in self.quarters or not isinstance(dsl, str):
+            return None
+        try:
+            return self._formula(dsl, sheet, lid, self.quarters[pid])
+        except self._UNTOLD:
+            return None
+
+    def _line(self, sheet: str, lid: str, p) -> Optional[float]:
+        line = self.lines.get((sheet, lid))
+        if line is None:
+            return None
+        start = self.axis.by_id.get(line["start"]) if isinstance(line.get("start"), str) else None
+        if start is not None and p.col < start.col:
+            return 0.0                              # before the line begins
+        typed = line.get("values") if isinstance(line.get("values"), dict) else {}
+        if p.pid in typed:
+            return self._cell(typed[p.pid], sheet, lid, p)
+        if line.get("values_only"):
+            return 0.0
+        hist = line.get("hist")
+        if hist is None:
+            return self._formula(line["dsl"], sheet, lid, p) if isinstance(line.get("dsl"), str) and line["dsl"] else 0.0
+        if isinstance(hist, str):
+            hist = {"kind": "data", "key": hist}
+        if not isinstance(hist, dict):
+            return None
+        how = hist.get("kind", "data")
+        if how in ("blank", "none"):
+            return 0.0
+        if how == "formula":
+            return self._formula(hist["dsl"], sheet, lid, p) if isinstance(hist.get("dsl"), str) else None
+        if how == "data":
+            return self._cell((self.DATA.get(hist.get("key", lid)) or {}).get(p.pid), sheet, lid, p)
+        return None
+
+    def _cell(self, v, sheet: str, lid: str, p) -> Optional[float]:
+        if v is None:
+            return 0.0                              # nothing typed for the quarter
+        if _is_number(v):
+            return float(v) if math.isfinite(v) else None
+        if isinstance(v, str) and v.startswith("="):
+            return self._formula(v, sheet, lid, p)
+        return None
+
+    def _where(self, token: str, sheet: str, cur: str, lagged: bool = False) -> Optional[Tuple[str, str]]:
+        """The line a reference names: on the sheet it spells out, else on its own sheet, else on the others in the
+        build's order. A line naming itself, without a lag, means the line of that name on another sheet."""
+        if "!" in token:
+            at = tuple(token.split("!", 1))
+            return at if at in self.lines else None
+        skip = sheet if (token == cur and not lagged) else None
+        return next(((s, token) for s in [sheet] + [s for s in self.sheets if s != sheet] if s != skip and (s, token) in self.lines), None)
+
+    def _ref(self, token: str, sheet: str, cur: str, p) -> Optional[float]:
+        t = token.strip()
+        if t == "months":
+            return float(p.months)
+        if t == "weeks":
+            return float(p.weeks) if p.weeks else None
+        if t.startswith("data:"):
+            v = (self.DATA.get(t[5:]) or {}).get(p.pid)
+            if v is None:
+                raise _Empty()
+            return float(v) if _is_number(v) and math.isfinite(v) else None
+        if t.endswith("$"):
+            t = t[:-1]
+        if re.match(r"(sumq|avgq|lastq|firstq):", t):
+            raise _Empty()                          # the quarters of a year: only a year column holds that
+        off = None
+        if "@" in t:
+            t, off = t.split("@", 1)
+        at = self._where(t, sheet, cur, lagged=off is not None)
+        if at is None:
+            return None
+        q = p
+        if off == "py":
+            q = self.axis.prior_year(p)
+        elif off == "pq":
+            q = self.axis.prior_period(p)
+        elif off is not None and re.fullmatch(r"[+-]\d+", off):
+            q = self.axis.offset(p, int(off))
+        elif off is not None:
+            got = parse_pid(off) if off != "fy" else None
+            if not got:
+                return None
+            q = self.axis.by_id.get(pid_of(*got))
+        if q is None:
+            raise _Empty()                          # the period it reaches back to is not in the model
+        return self.value(at[0], at[1], q.pid)
+
+    def _formula(self, dsl: str, sheet: str, cur: str, p) -> Optional[float]:
+        text = dsl.strip()
+        text = text[1:] if text.startswith("=") else text
+        vals: List[Optional[float]] = []
+
+        def keep(v) -> str:
+            vals.append(v)
+            return f" _v{len(vals) - 1} "
+
+        def run(m) -> str:
+            ends = [None if ("@" in t or "$" in t) else self._where(t.strip(), sheet, cur) for t in (m.group(1), m.group(2))]
+            if ends[0] is None or ends[1] is None or ends[0][0] != ends[1][0]:
+                return keep(None)
+            on, ids = ends[0][0], self.order[ends[0][0]]
+            i, j = sorted((ids.index(ends[0][1]), ids.index(ends[1][1])))
+            if any(self.lines[(on, k)].get("subs") for k in ids[i:j]):
+                return keep(None)                   # rows under a line sit inside the run: more than its lines are summed
+            got = [self.value(on, k, p.pid) for k in ids[i:j + 1]]
+            return keep(None if any(g is None for g in got) else float(sum(got)))
+
+        try:
+            text = self._REF.sub(lambda m: keep(self._ref(m.group(1), sheet, cur, p)), self._RUN.sub(run, text))
+        except _Empty:
+            return 0.0
+        if any(v is None for v in vals) or not re.fullmatch(r"[\s\d.+\-*/()]*", re.sub(r"_v\d+\b", " ", text)):
+            return None
+        return _arith(text, vals)
+
+
+def _year_kinds(sheets: Dict[str, list]) -> Dict[Tuple[str, str], Optional[str]]:
+    """How each model line's year stands to its quarters: "sum" (a flow: the quarters added up) or "level" (a
+    balance, a count or a price: the last quarter, the first or their average). A line whose year is a formula takes
+    what the lines it adds and subtracts make it: a flow when all of them are flows; a level when its balances all
+    stand at the same point of the period (with or without flows: a balance carried forward by a flow, and the
+    balance at the start plus the period's flows is the one at the end); a flow again when it is the balance at the
+    end less the one at the start, which is the change over the period. None where the formula does anything else
+    (a ratio, a lag, balances at different points of the period that do not cancel)."""
+    lines = {(sheet, b["line"]["id"]): b["line"] for sheet, blocks in sheets.items() for b in blocks
+             if isinstance(b, dict) and isinstance(b.get("line"), dict) and b["line"].get("id")}
+    known: Dict[Tuple[str, str], Optional[str]] = {}
+    held: Dict[Tuple[str, str], str] = {}           # where in the period a balance stands: last, avg or first
+    plain = r"\{[^{}@$.:]+\}"
+
+    def where(token: str, key: Tuple[str, str]) -> Optional[Tuple[str, str]]:
+        if "!" in token:
+            at = tuple(token.split("!", 1))
+            return at if at in lines else None
+        return next(((s, token) for s in [key[0]] + [s for s in sheets if s != key[0]] if (s, token) in lines and (s, token) != key), None)
+
+    def kind(key: Tuple[str, str], seen: tuple = ()) -> Optional[str]:
+        if key in known:
+            return known[key]
+        line = lines.get(key)
+        if line is None or key in seen:
+            return None
+        rule, out, at = str(line.get("fy") or "sum").lower(), None, ""
+        if rule == "sum":
+            out = "sum"
+        elif rule in ("last", "avg", "first"):
+            out, at = "level", rule
+        elif rule == "formula":
+            dsl = line.get("fy_dsl") or line.get("dsl") or line.get("proj_dsl")
+            dsl = dsl.strip() if isinstance(dsl, str) else ""
+            terms: List[Tuple[str, str]] = []       # (sign, the line named) for a sum over a block or a chain of + and -
+            if re.fullmatch(r"=SUM\(\s*" + plain + r"\s*:\s*" + plain + r"\s*\)", dsl, re.I):
+                terms = [("+", t) for t in re.findall(r"\{([^{}]+)\}", dsl)]
+            elif re.fullmatch("=" + plain + r"(?:\s*[+-]\s*" + plain + ")*", dsl):
+                terms = re.findall(r"([+-]?)\s*\{([^{}]+)\}", dsl[1:])
+            got = []
+            for sign, token in terms:
+                to = where(token.strip(), key)
+                got.append((kind(to, seen + (key,)) if to else None, -1 if sign == "-" else 1, held.get(to, "") if to else ""))
+            if got and all(k for k, _, _ in got):
+                stands: Dict[str, List[int]] = {}   # the balances in the formula, by where in the period they stand
+                for k, weight, point in got:
+                    if k == "level":
+                        stands.setdefault(point, []).append(weight)
+                if not stands:
+                    out = "sum"
+                elif len(stands) == 1:
+                    point = next(iter(stands))
+                    flows = any(k == "sum" for k, _, _ in got)
+                    out, at = "level", "last" if point == "first" and flows else point        # the start plus the period's flows: the end
+                elif set(stands) == {"last", "first"} and sum(stands["last"]) + sum(stands["first"]) == 0:
+                    out = "sum"                     # the end of the period less its start: the change over it
+        known[key] = out
+        if at:
+            held[key] = at
+        return out
+
+    return {key: kind(key) for key in lines}
+
+
+def line_facts(sheets: Dict[str, list], DATA: Dict[str, Dict[str, float]], history: Dict[str, Dict[str, float]],
+               axis: PeriodAxis, reported: Optional[Reported] = None) -> Dict[Tuple[str, str], dict]:
+    """What every model row holds, for the checks on the Variance tab's extra rows: (sheet, "line" or "line.sub") ->
+    {"measure": amount | pct | bps | eps}. A line also carries its "label", its "rates" (the rows under it that hold
+    a rate, as (sub key, label)), its "year" (`_year_kinds`) and its "scale": the size of its recent reported
+    quarters, their median, from its typed history, else from what its formula comes to off the lines it is made of
+    (None where neither is known). A rate row under a line carries a "scale" too: what its own formula comes to in
+    those quarters (the growth the line showed, the margin it ran at), and so does a row of basis points (the change
+    it showed)."""
+    recent = [p.pid for p in axis.actual_quarters()[-8:]]
+    rep = reported or Reported(sheets, DATA, axis)
+    out: Dict[Tuple[str, str], dict] = {}
+    for sheet, blocks in sheets.items():
+        for b in blocks:
+            line = b.get("line") if isinstance(b, dict) else None
+            if not isinstance(line, dict) or not line.get("id"):
+                continue
+            own = _measure(line.get("kind"), line.get("fmt"))
+            labels = line.get("sub_labels") if isinstance(line.get("sub_labels"), dict) else {}
+            rates = []
+            for s in line.get("subs") or []:
+                sdef = (SUB_DEFS.get(s) or {}) if isinstance(s, str) else (s if isinstance(s, dict) else {})
+                key = s if isinstance(s, str) else sdef.get("key")
+                if not key:
+                    continue
+                holds = _measure(None, sdef.get("fmt")) if sdef.get("fmt") else own
+                under = {"measure": holds}
+                if holds == "pct":
+                    rates.append((key, labels.get(key) or sdef.get("label") or key))
+                if holds in ("pct", "bps") and isinstance(sdef.get("dsl"), str):
+                    # the row's formula as the build writes it, over the reported quarters (read as the row, not as its line:
+                    # the line it names is then the one on its own sheet)
+                    dsl = (sdef["dsl"].replace("{id", "{" + line["id"]).replace("{total}", "{" + str(line.get("total", "total_rev")) + "}")
+                           .replace("{base}", "{" + str(line.get("base", "total_rev")) + "}"))
+                    under["scale"] = _mid([rep.formula(sheet, f"{line['id']}.{key}", dsl, pid) for pid in recent])
+                out[(sheet, f"{line['id']}.{key}")] = under
+            hist = line.get("hist")
+            vals = (DATA.get(hist) if isinstance(hist, str) else None) or history.get(line["id"]) or {}
+            figures = [vals.get(pid) for pid in recent] if vals else [rep.value(sheet, line["id"], pid) for pid in recent]
+            out[(sheet, line["id"])] = {"measure": own, "rates": rates, "scale": _mid(figures), "label": str(line.get("label") or line["id"])}
+    for key, year in _year_kinds(sheets).items():
+        if key in out:
+            out[key]["year"] = year
+    return out
+
+
+def _rate_rows(facts: dict, sheet: str, line: str) -> Tuple[str, str]:
+    """The rows under a line that hold a rate, in words: (those on its own sheet, those on another sheet)."""
+    def said(rates):
+        return ", ".join(f'"sub": "{key}" is its {label} row' for key, label in rates)
+    own = (facts.get((sheet, line)) or {}).get("rates") or []
+    if own:
+        return said(own), ""
+    for (other, token), f in facts.items():
+        if token == line and f.get("rates"):
+            return "", f'"sheet": "{other}", where ' + said(f["rates"])
+    return "", ""
+
+
+def _rate_way(facts: dict, sheet: str, line: str) -> str:
+    """How to compare a rate of a line instead of the line itself, or "" when the model has no rate row under it."""
+    here, there = _rate_rows(facts, sheet, line)
+    if here:
+        return f'For a rate, name the rate row under the line ({here}) with "kind": "pct"'
+    if there:
+        return f'For a rate, read the line where it has a rate row ({there}) with "kind": "pct"'
+    return ""
+
+
+def _growth_row(facts: dict, sheet: str, line: str) -> Tuple[bool, str]:
+    """Where the model shows a line's growth year on year: (under the line on its own sheet, else the other sheet
+    that has that row or "")."""
+    if "pct_yoy" in dict((facts.get((sheet, line)) or {}).get("rates") or []):
+        return True, ""
+    for (other, token), f in facts.items():
+        if token == line and other != sheet and "pct_yoy" in dict(f.get("rates") or []):
+            return False, other
+    return False, ""
+
+
+def _rate_beside_amount(name: str, token: str, sheet: str, line: str, holds: str, said: str, facts: dict) -> str:
+    """Why an extra Variance row given as a rate cannot sit on a row that holds something else, and the ways out.
+    Asked for as a consensus line's growth, the one rate row that fits is the line's growth year on year."""
+    head = (f"extra row {name!r}: it is given as a rate ({said}), but {token} on {sheet} holds {HOLDS[holds]}, "
+            f"so Street and Mine would not be the same measure. ")
+    growth = said.startswith('"street_measure"')
+    drop = "leave " + said.split(":")[0] + " out"
+    if holds == "bps":
+        return head + f"To compare the row itself, {drop} and give the Street figures in basis points" + (
+            ' under "street", in place of the consensus line' if growth else "")
+    if growth:
+        here, there = _growth_row(facts, sheet, line)
+        if here:
+            return head + f'For growth, name the line\'s growth row ("sub": "pct_yoy"); to compare the line itself, {drop} and compare amounts'
+        if there:
+            return head + (f'For growth, read the line where it has a growth row ("sheet": "{there}", "sub": "pct_yoy"); to compare the '
+                           f"line itself, {drop} and compare amounts")
+        return head + f"The model has no growth row under this line: {drop} and compare the amounts, which carry the growth the Street expects"
+    way = _rate_way(facts, sheet, line)
+    if not way:
+        return head + (f"The model has no rate row under this line: {drop}, compare the amounts the rate implies and say the rate in the row's name")
+    return head + way + f"; to compare the line itself, {drop} and compare amounts"
+
+
+def _rates_given_for_amounts(name: str, token: str, sheet: str, line: str, top: float, scale: float, facts: dict,
+                             source: Optional[str] = None) -> str:
+    """Why Street figures the size of rates cannot sit beside a line that holds amounts, and the ways out. `source`
+    is the consensus line the figures come from; None for figures given with the row."""
+    way = _rate_way(facts, sheet, line)
+    kept = '; if the figures are amounts as they stand, add "as_given": true'
+    if source:
+        head = (f"extra row {name!r}: the consensus line {source!r} holds figures of {_fig(top)} at most, which read as rates, but {token} on "
+                f"{sheet} holds amounts of about {_fig(scale)} in its recent quarters, so Street and Mine would not be the same measure. ")
+        if not way:
+            return head + "Name a consensus line that holds amounts in the model's units" + kept
+        return head + way + "; to compare the line itself, name a consensus line that holds amounts in the model's units" + kept
+    head = (f"extra row {name!r}: the Street figures given ({_fig(top)} at most) read as rates, but {token} on {sheet} holds amounts of about "
+            f"{_fig(scale)} in its recent quarters, so Street and Mine would not be the same measure. ")
+    if not way:
+        return head + "Give the amounts the rates imply, in the model's units, and say the rate in the row's name" + kept
+    return head + way + "; to compare the line itself, give the figures as amounts in the model's units" + kept
+
+
+def _amounts_beside_rate(name: str, token: str, sheet: str, sub: str, mid: float, source: Optional[str] = None, adds_up: bool = False) -> str:
+    """Why Street figures that are amounts cannot sit beside a row that holds a rate, and the ways out. `adds_up`:
+    the consensus line's years are the sum of their quarters, which is how the amounts were told."""
+    if source:
+        how = "; its years are the sum of their quarters" if adds_up else ""
+        head = (f"extra row {name!r}: the consensus line {source!r} holds amounts (about {_fig(mid)}{how}), but {token} on {sheet} holds a rate, "
+                f"so Street and Mine would not be the same measure. ")
+        ways = ['add "street_measure": "growth" for the line\'s growth year on year'] if sub == "pct_yoy" else []
+        ways += ["name a consensus line that holds this rate", 'give the rate under "street"']
+    else:
+        head = (f"extra row {name!r}: the Street figures given (about {_fig(mid)}) read as amounts, but {token} on {sheet} holds a rate, "
+                f"so Street and Mine would not be the same measure. ")
+        ways = ["give the rate itself (0.055 for 5.5%)"]
+    ways.append('leave "sub" out to compare the amounts' if sub else "name a line that holds amounts to compare them")
+    return head + "Either " + ", or ".join(ways) + '; if the figures are rates as they stand, add "as_given": true'
+
+
+def _rate_line_beside_amount(name: str, token: str, sheet: str, line: str, holds: str, source: str, facts: dict) -> str:
+    """Why a consensus line that holds a rate cannot sit beside a row that holds something else, and the ways out."""
+    what = HOLDS.get(holds, "amounts")
+    head = (f"extra row {name!r}: the consensus line {source!r} holds a rate, but {token} on {sheet} holds {what}, "
+            f"so Street and Mine would not be the same measure. ")
+    if holds == "bps":
+        return head + 'To compare the row itself, give the Street figures in basis points under "street"'
+    way = _rate_way(facts, sheet, line)
+    return head + (way + "; to compare the line itself, " if way else "To compare the line itself, ") + f"name a consensus line that holds {what}"
+
+
+def _growth_beside_another_rate(name: str, token: str, sheet: str, line: str, sub: str, facts: dict) -> str:
+    """Why consensus growth year on year cannot sit beside a rate row that is not the line's growth year on year."""
+    rates = dict((facts.get((sheet, line)) or {}).get("rates") or [])
+    head = (f'extra row {name!r}: "street_measure": "growth" gives the consensus line\'s growth year on year, but {token} on {sheet} holds '
+            f"another rate ({rates.get(sub) or sub}), so Street and Mine would not be the same measure. ")
+    grow = 'For growth, name the line\'s growth row ("sub": "pct_yoy"); for this rate, ' if "pct_yoy" in rates else "For this rate, "
+    return head + grow + 'leave "street_measure" out and name a consensus line that holds it, or give it under "street"'
+
+
+def _growth_beside_rate_line(name: str, token: str, sheet: str, label: str) -> str:
+    """Why consensus growth year on year cannot sit beside a line that holds a rate of its own which is not growth."""
+    return (f'extra row {name!r}: "street_measure": "growth" gives the consensus line\'s growth year on year, but {token} on {sheet} holds '
+            f"a rate of its own ({label}) whose name does not say growth, so Street and Mine would not be the same measure. For this rate, "
+            'leave "street_measure" out and name a consensus line that holds it, or give it under "street"; if the line is itself growth '
+            'year on year, add "as_given": true')
+
+
+def _beside_bps(name: str, token: str, sheet: str, size: float, source: Optional[str], reads: str) -> str:
+    """Why Street figures that are not basis points cannot sit beside a row that holds a change in basis points.
+    `reads` is what figures given with the row look like (rates, amounts); a consensus line holds levels whatever
+    their size."""
+    if source:
+        return (f"extra row {name!r}: the consensus line {source!r} holds levels (amounts, rates or per-share figures), but {token} on {sheet} "
+                f"holds a change in basis points, so Street and Mine would not be the same measure. Give the change the Street expects in "
+                f'basis points under "street" (120 for 1.2 points), in place of the consensus line; if the consensus line is itself in basis '
+                f'points, add "as_given": true')
+    shown = f"{_fig(size)} at most" if reads == "rates" else f"about {_fig(size)}"
+    return (f"extra row {name!r}: the Street figures given ({shown}) read as {reads}, but {token} on {sheet} holds a change in basis points, "
+            f"so Street and Mine would not be the same measure. Give the change in basis points (120 for 1.2 points); if the figures are "
+            f'basis points as they stand, add "as_given": true')
+
+
+def _year_shape(values: Dict[str, float], axis: PeriodAxis) -> Optional[str]:
+    """How a consensus line's years stand to their quarters, told from every year it gives with all four of its
+    quarters: "sum" when each is within 15% of the quarters' sum, as a flow's is (amounts, per-share figures);
+    "level" when each is the size of one quarter (0.15 to 0.4 of the sum), as the year of a rate, a balance or a
+    price is; None when it gives no such year or its years do not agree."""
+    seen = set()
+    for p in axis.periods:
+        if p.kind != "FY" or p.annual_only:
+            continue
+        year, qs = values.get(p.pid), [values.get(q.pid) for q in axis.quarters_of(p.fy)]
+        if len(qs) != 4 or not _is_number(year) or not all(_is_number(q) for q in qs) or not year or not sum(qs):
+            continue
+        share = year / sum(qs)
+        seen.add("sum" if 0.85 <= share <= 1.15 else "level" if 0.15 <= share <= 0.4 else "")
+    return seen.pop() if len(seen) == 1 and "" not in seen else None
+
+
+def _years_differ(name: str, token: str, sheet: str, source: str, line_sums: bool) -> str:
+    """Why a consensus line whose years are put together another way than the model line's cannot sit beside it."""
+    if line_sums:
+        theirs, ours, want = "gives years the size of its quarters (a rate, a balance or a price)", "adds its quarters up to the year", "a flow"
+    else:
+        theirs, ours, want = "gives years that are the sum of their quarters (a flow)", "does not add its quarters up to the year", "a balance or a level"
+    return (f"extra row {name!r}: the consensus line {source!r} {theirs}, but {token} on {sheet} {ours}, so Street and Mine would not be the "
+            f'same measure. Name a consensus line that holds {want}, as the model line does; if the line is the right one all the same, add "as_given": true')
+
+
+def _read_street(name: str, token: str, sheet: str, line: str, sub: str, kind: str, holds: Optional[str], figures: dict,
+                 own: Optional[float], base: Optional[float], as_given: bool, facts: dict, source: Optional[dict] = None,
+                 year: Optional[str] = None) -> Tuple[dict, str, str]:
+    """The Street figures of an extra row, held against what the model row holds. `own` is the size of the row's own
+    recent figures (None where it is not known), `base` the size of the amounts a rate row is a rate of, `year` how
+    the model line's year stands to its quarters ("sum" for a flow, "level" for a balance; None for a row under a
+    line and where the build does not say). `source` is the consensus line the figures come from ({"label", "pct":
+    marked as a percentage by its label, "years": how its years stand to their quarters, `_year_shape`}); None for
+    figures given with the row. Returns (the figures, a warning, a refusal), the last two "" when there is nothing
+    to say. A consensus line marked as a percentage is never set beside amounts, and figures that are all zero are
+    the same in any measure. Otherwise the figures are read by their size (percentages given for a rate, rates
+    beside amounts, amounts beside a rate, anything but basis points beside a change in basis points, other units)
+    and a consensus line by how its years are put together; a row that says its figures stand as they are is
+    neither refused nor rescaled for that, only told when they sit far from the line's own."""
+    said = source["label"] if source else None
+    marked = bool(source and source.get("pct"))
+    if marked and kind != "pct":
+        return figures, "", _rate_line_beside_amount(name, token, sheet, line, holds or "amount", said, facts)
+    sizes = sorted(abs(v) for v in figures.values() if _is_number(v))
+    if not sizes or not sizes[-1]:
+        return figures, "", ""                      # no figure, or nothing but zeros, which are the same in any measure
+    top, mid = sizes[-1], sizes[len(sizes) // 2]
+    whose = f"of the consensus line {said!r}" if source else "given"
+    if holds == "bps":
+        if as_given:
+            return figures, "", ""
+        if source:
+            return figures, "", _beside_bps(name, token, sheet, mid, said, "levels")
+        if top < 1:
+            return figures, "", _beside_bps(name, token, sheet, top, None, "rates")
+        if mid > 5000:
+            return figures, "", _beside_bps(name, token, sheet, mid, None, "amounts")
+        low = next(s for s in sizes if s)           # the smallest figure that is not zero
+        if low < 1 and low * 50 <= top:
+            fact = (f"extra row {name!r}: the Street figures given ({_fig(top)} at most) are read as basis points, and the smallest, "
+                    f"{_fig(low)}, as {_fig(low)} bps: if rates and basis points are mixed in the row, give every figure in basis points "
+                    f"(120 for 1.2 points)")
+            return figures, _said(fact, fact), ""
+        if own and top * 20 <= own:
+            fact = (f"extra row {name!r}: the Street figures given ({_fig(top)} at most) are read as basis points, far below the row's own "
+                    f"(about {_fig(own)} bps in its recent quarters); if they are percentage points, give them in basis points (120 for "
+                    f"1.2 points)")
+            return figures, _said(fact, fact), ""
+        return figures, "", ""
+    if kind == "pct":
+        if as_given:
+            return figures, "", ""
+        adds_up = bool(source and source.get("years") == "sum") and not marked
+        if adds_up or (not marked and (mid > 1000 or (mid > 100 and base and base / 10 <= mid <= base * 10))):
+            return figures, "", _amounts_beside_rate(name, token, sheet, sub, mid, said, adds_up)
+        if top <= 1.5:
+            if own and top >= 0.5 and top >= own * 5:
+                way = 'give them as fractions under "street" (0.01 for 1%)' if source else "give them as fractions (0.01 for 1%)"
+                fact = (f"extra row {name!r}: the Street figures {whose} ({_fig(top)} at most) are read as fractions, {_fig(top)} as "
+                        f"{_pct(top)}, far above the row's own (about {_pct(own)} in its recent quarters); if they are percentages, ")
+                return figures, _said(fact + way, fact + "they are a hundred times too large"), ""
+            return figures, "", ""
+        scaled = {pid: (v / 100.0 if _is_number(v) else v) for pid, v in figures.items()}        # given as 5.5, held as 0.055
+        if marked:
+            return scaled, "", ""                   # a percentage line printed in percent: nothing to say
+        low = next(s for s in sizes if s)           # the smallest figure that is not zero
+        apart = (f", and the smallest, {_fig(low)}, as {_pct(low / 100)}: if fractions and percentages are mixed in the row, give every "
+                 f"figure as a fraction" if low * 50 <= top else "")
+        tail = ('; the line is not marked as a percentage, and "as_given": true keeps its figures as they are' if source
+                else '; a rate is otherwise given as a fraction, 0.055 for 5.5%, and "as_given": true keeps the figures as typed')
+        fact = (f"extra row {name!r}: the Street figures {whose} ({_fig(top)} at most) read as percentages and are taken "
+                f"as such ({_fig(top)} as {top / 100:.1%}" + apart + ")")
+        return scaled, _said(fact + tail, fact), ""
+    if not as_given:
+        if own and top <= 1.5 and own >= 30:
+            return figures, "", _rates_given_for_amounts(name, token, sheet, line, top, own, facts, said)
+        if source and ((year == "sum" and source.get("years") == "level") or (year == "level" and source.get("years") == "sum")):
+            return figures, "", _years_differ(name, token, sheet, said, year == "sum")
+    if own and (mid >= own * 20 or mid * 10 <= own):        # said even of figures the row keeps as they are
+        return figures, (f"extra row {name!r}: the Street figures {whose} (about {_fig(mid)}) are far from the line's own (about "
+                         f"{_fig(own)} in its recent quarters), so they may be in other units; they are shown as given"), ""
+    return figures, "", ""
+
+
+def addup_points(blocks: List[dict], reported: Reported, axis: PeriodAxis, total_reported: Dict[str, float]) -> List[str]:
+    """Where the Revenue Build does not add up in the reported quarters, for the build notes: a line whose reported
+    figures are typed and whose projection is the sum of its parts, when the parts do not come to it; and the revenue
+    lines together against the total revenue reported. Looked at over the last four reported quarters, the ones a
+    projection builds on (the latest quarter, and the same quarter a year earlier for growth year on year): where
+    the two differ by more than 1% and by more than rounding, the projection starts from another level than the
+    history, and nothing else in the build would say so."""
+    recent = [p.pid for p in axis.actual_quarters()[-4:]]
+    lines = {b["line"]["id"]: b["line"] for b in blocks if isinstance(b, dict) and isinstance(b.get("line"), dict) and b["line"].get("id")}
+
+    def rounding(figures: List[float]) -> float:
+        """What rounding alone can put between a figure and the sum of the others: half the step they are printed to
+        (1 for whole numbers, 0.1 for one decimal) for each of them."""
+        places = max(len(f"{abs(v):.4f}".rstrip("0").split(".")[1]) for v in figures)
+        return 0.5 * 10.0 ** -places * len(figures)
+
+    def apart(lid: str, dsl: str, whole) -> List[Tuple[str, float, float]]:
+        """The recent quarters, as (period, built, reported), in which the lines a formula adds up do not come to
+        the figure reported."""
+        ids = re.findall(r"\{(\w+)\}", dsl)
+        out = []
+        for pid in recent:
+            own, built = whole(pid), reported.formula(REV, lid, dsl, pid)
+            if not _is_number(own) or not own or built is None:
+                continue
+            parts = [v for v in (reported.value(REV, k, pid) for k in ids) if _is_number(v)]
+            if abs(built - own) > max(0.01 * abs(own), rounding(parts + [float(own)])):
+                out.append((pid, built, float(own)))
+        return out
+
+    def said(off: List[Tuple[str, float, float]]) -> str:
+        pid, built, own = off[-1]                   # the latest of them
+        return f"in {_listed([p for p, _, _ in off])}: {_fig(built)} against {_fig(own)} reported in {pid}, {abs(built - own) / abs(own):.1%} apart"
+
+    out: List[str] = []
+    for lid, line in lines.items():
+        dsl = line.get("proj_dsl")
+        if not isinstance(dsl, str) or not isinstance(line.get("hist"), str) or not re.fullmatch(r"=\{\w+\}(?:\+\{\w+\})*", dsl):
+            continue                                # only a line with typed history that is projected as a sum of lines
+        off = apart(lid, dsl, lambda pid, lid=lid: reported.value(REV, lid, pid))
+        if off:
+            parts = [str((lines.get(k) or {}).get("label") or k) for k in re.findall(r"\{(\w+)\}", dsl)]
+            names = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+            short = abs(off[-1][1]) < abs(off[-1][2])
+            out.append(f"{line.get('label') or lid} is projected as the sum of its parts ({names}), but the parts do not add up to it "
+                       f"{said(off)}. Its projection builds on these quarters, so it starts from another level than its history: "
+                       + ("a part is missing from the build, or the parts are on another basis than the line" if short
+                          else "the parts overlap or take in something the line does not, or they are on another basis than the line"))
+    total = lines.get("total_rev") or {}
+    if isinstance(total.get("dsl"), str) and re.fullmatch(r"=\{\w+\}(?:\+\{\w+\})*", total["dsl"]):
+        off = apart("total_rev", total["dsl"], lambda pid: total_reported.get(pid))
+        if off:
+            short = abs(off[-1][1]) < abs(off[-1][2])
+            out.append(f"The revenue lines do not add up to the total revenue reported {said(off)}. "
+                       + ("A revenue line is missing from the build, or the lines are on another basis than the reported total" if short
+                          else "The lines overlap (a line and its own parts both counted, say), or they are on another basis than the reported total"))
+    return out
+
+
 def variance_config(vt: dict, data: dict, axis: PeriodAxis, sheet_lines: Dict[str, set], all_lines: set,
-                    history: Dict[str, Dict[str, float]], year_rules: Optional[Dict[Tuple[str, str], str]] = None) -> dict:
+                    history: Dict[str, Dict[str, float]], year_rules: Optional[Dict[Tuple[str, str], str]] = None,
+                    facts: Optional[Dict[Tuple[str, str], dict]] = None) -> dict:
     """Rows of the Variance tab: the model line each reads and the Street figure for every projection period.
-    year_rules: how each model line puts a year together from its quarters ((sheet, line id) -> sum, last, avg ...)."""
+    year_rules: how each model line puts a year together from its quarters ((sheet, line id) -> sum, last, avg ...).
+    facts: what each model row holds (`line_facts`). With it, an extra row is looked for on the sheet it names, and one
+    whose Street column would not be the same measure as the model row (a rate beside an amount, or the other way
+    round) is refused with a DecisionError that says how to write it. Its Street figures, given with the row or read
+    from a consensus line, are read by their size (`_read_street`) unless the row says "as_given": true, which keeps
+    them as they are."""
     if vt.get("enabled") is False:
         return {}
     wanted = vt.get("standard_rows")
@@ -1859,37 +2865,106 @@ def variance_config(vt: dict, data: dict, axis: PeriodAxis, sheet_lines: Dict[st
         else:
             warnings.append(f"{label}: no consensus line with estimates was found, so the Street column is empty")
         rows.append(row)
+    wrong: List[str] = []
     for i, x in enumerate(vt.get("extra_rows") or [], 1):
-        sheet, line = x.get("sheet") or IS, clean_id(x.get("line") or "")
-        token = line + ("." + x["sub"] if x.get("sub") else "")
-        present = line in sheet_lines.get(sheet, set()) and (not x.get("sub") or token in all_lines)
-        if not line or not present:
-            warnings.append(f"extra row {x.get('label') or x.get('name') or i!r}: no model line {token!r} on {sheet}; left out")
+        if not isinstance(x, dict):
+            wrong.append(f"extra row {i}: a row is an object with its name, its line and where its Street figures come from")
             continue
-        kind = (x.get("kind") or "amount").lower()
-        row = {"key": f"x{i}", "label": x.get("label") or x.get("name") or line, "sheet": sheet, "line": line, "kind": kind}
+        odd = [k for k in ROW_WORDS if x.get(k) is not None and not isinstance(x[k], str)]
+        if odd:
+            wrong.append(f"extra row {i}: " + ", ".join(f'"{k}"' for k in odd) + (" are" if len(odd) > 1 else " is") + " given as text in quotes")
+            continue
+        sheet, line, sub = x.get("sheet") or IS, clean_id(x.get("line") or ""), x.get("sub") or ""
+        token = line + ("." + sub if sub else "")
+        if facts is None:
+            present = line in sheet_lines.get(sheet, set()) and (not sub or token in all_lines)
+        else:
+            present = (sheet, token) in facts          # the row is on the sheet named, not merely somewhere in the model
+        if not line or not present:
+            there = sorted({s for (s, t) in (facts or {}) if t == token and s != sheet}) if line else []
+            who = f"extra row {x.get('label') or x.get('name') or i!r}"
+            where = f" (the model has it on {' and '.join(there)})" if there else ""
+            warnings.append(_said(f"{who}: no model line {token!r} on {sheet}; left out{where}",
+                                  f"{who}: the model has no such row on {sheet}, so the row was left out{where}"))
+            continue
+        name = x.get("label") or x.get("name") or line
+        if x.get("street") is not None and not isinstance(x["street"], dict):
+            wrong.append(f'extra row {name!r}: "street" is an object of period: figure')
+            continue
+        fact = (facts or {}).get((sheet, token)) or {}
+        holds, own = fact.get("measure"), fact.get("scale")
+        base = own if not sub else ((facts or {}).get((sheet, line)) or {}).get("scale")      # the amounts a rate row is a rate of
+        given, measure = (x.get("kind") or "").strip().lower(), (x.get("street_measure") or "").strip().lower()
+        if given and given not in KINDS:
+            wrong.append(f'extra row {name!r}: "kind" is {x["kind"]!r}; it is "amount", "pct" or "eps", or left out to take what the model row holds')
+            continue
+        growth = measure.startswith("g")
+        if measure and not growth:
+            wrong.append(f'extra row {name!r}: "street_measure" is {x["street_measure"]!r}; the one measure it takes is "growth" (the consensus '
+                         f"line's growth year on year), and it is left out for the line's own figures")
+            continue
+        kind = given or "amount"
+        if holds and holds != "pct" and (given == "pct" or growth):
+            wrong.append(_rate_beside_amount(name, token, sheet, line, holds, '"kind": "pct"' if given == "pct" else '"street_measure": "growth"',
+                                             facts or {}))
+            continue
+        as_given = x.get("as_given") is True                # the row's own word that it stands as it is written
+        if growth and holds == "pct" and sub and sub != "pct_yoy":
+            wrong.append(_growth_beside_another_rate(name, token, sheet, line, sub, facts or {}))
+            continue
+        if growth and holds == "pct" and not sub and not as_given and not _reads_as_growth(fact.get("label"), line):
+            wrong.append(_growth_beside_rate_line(name, token, sheet, fact.get("label") or line))
+            continue
+        if holds in ("pct", "eps") and kind != holds:
+            kind = holds                      # shown as what the model row holds, whatever the entry calls it
+        row = {"key": f"x{i}", "label": name, "sheet": sheet, "line": line, "kind": kind}
         for k in ("sub", "margin", "fmt"):
             if x.get(k):
                 row[k] = x[k]
         if isinstance(x.get("street"), dict) and x["street"]:
-            row["street"] = {pid: v for pid, v in x["street"].items() if v is not None}
+            typed = {pid: v for pid, v in x["street"].items() if v is not None}
+            words = [pid for pid, v in typed.items() if not _is_number(v)]
+            if words:
+                wrong.append(f'extra row {name!r}: the "street" figure for {words[0]} is not a number')
+                continue
+            typed, said, refused = _read_street(name, token, sheet, line, sub, kind, holds, typed, own, base, as_given, facts or {})
+            if refused:
+                wrong.append(refused)
+                continue
+            if said:
+                warnings.append(said)
+            if x.get("street_label"):
+                shown = f"so the consensus line {x['street_label']!r} named with them is not read"
+                warnings.append(_said(f'extra row {name!r}: the figures given with the row ("street") are shown, {shown}',
+                                      f"extra row {name!r}: the figures given with the row are shown, {shown}"))
+            row["street"] = typed
         elif x.get("street_label"):
             cand = street.pick(data, [x["street_label"]], axis, None, {"label": x["street_label"], "section": x.get("street_section")})
             if cand:
                 # a year the source lacks is put together the way the model line's own year is: summed for a flow,
                 # the last quarter for a balance; a row under a line (a growth rate, a margin) takes no made-up year
-                how = "formula" if x.get("sub") else ((year_rules or {}).get((sheet, line)) or "sum")
+                how = "formula" if sub else ((year_rules or {}).get((sheet, line)) or "sum")
                 ties: List[str] = []
                 vals = street.street_values(cand, axis, kind, ties, how)
-                warnings.extend(f"{row['label']}, {t}" for t in ties)
-                if (x.get("street_measure") or "").lower().startswith("g"):       # growth: the consensus level, year on year
+                said = ""
+                if growth:                    # the consensus level, year on year: a rate by construction, never read by its size
                     lvl, vals = cand["values"], {}
                     for p in axis.periods:
                         py = axis.prior_year(p)
                         if p.estimate and py is not None and lvl.get(p.pid) is not None and lvl.get(py.pid):
                             vals[p.pid] = lvl[p.pid] / lvl[py.pid] - 1
-                elif kind == "pct" and cand.get("pct") and any(abs(v) > 1.5 for v in vals.values()):
-                    vals = {pid: v / 100.0 for pid, v in vals.items()}        # printed as 65.2, held as 0.652
+                else:
+                    # held to the model row's measure the way typed figures are; a line marked as a percentage and printed in percent is held as a fraction
+                    source = {"label": cand["label"], "pct": bool(cand.get("pct")), "years": _year_shape(cand["values"], axis)}
+                    stands = fact["year"] if "year" in fact else {"sum": "sum", "last": "level", "avg": "level", "first": "level"}.get(how)
+                    vals, said, refused = _read_street(name, token, sheet, line, sub, kind, holds, vals, own, base, as_given, facts or {}, source,
+                                                       None if sub else stands)
+                    if refused:
+                        wrong.append(refused)
+                        continue
+                warnings.extend(f"{row['label']}, {t}" for t in ties)
+                if said:
+                    warnings.append(said)
                 row["street"] = vals
                 row["street_from"] = {"label": cand["label"], "section": cand["section"], "gap": None, "others": [],
                                       "kind": source_name(cand.get("source"), cand.get("file")), "file": cand.get("file") or ""}
@@ -1897,5 +2972,9 @@ def variance_config(vt: dict, data: dict, axis: PeriodAxis, sheet_lines: Dict[st
                 warnings.append(f"extra row {row['label']!r}: consensus line {x['street_label']!r}"
                                 + (f" in the section {x['street_section']!r}" if x.get("street_section") else "") + " not found; the Street column is empty")
         rows.append(row)
+    if wrong:
+        raise DecisionError("variance_tab: " + " | ".join(wrong))
     peak = max([abs(v) for v in (history.get("total_rev") or {}).values()] or [0])
-    return {"rows": rows, "amount_fmt": "#,##0;(#,##0)" if peak >= 1000 else "#,##0.0;(#,##0.0)", "warnings": warnings}
+    # "for_notes": the same warnings in the words the build notes show (nothing of how the decisions are written)
+    return {"rows": rows, "amount_fmt": "#,##0;(#,##0)" if peak >= 1000 else "#,##0.0;(#,##0.0)", "warnings": [str(w) for w in warnings],
+            "for_notes": [getattr(w, "note", "") or str(w) for w in warnings]}

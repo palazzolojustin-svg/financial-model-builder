@@ -349,7 +349,8 @@ def build_variance(ctx: ModelContext, lay: VarianceLayout, ws) -> dict:
                 ref = model_cell(g, p.pid)
                 if not ref:
                     continue
-                _put(ws, col, r_v, "=" + ref, _font(True), fmt)
+                # a row under a line (a growth rate, a margin) has no figure in its first years: blank, not zero
+                _put(ws, col, r_v, f'=IF({ref}="","",{ref})' if g.get("sub") else "=" + ref, _font(True), fmt)
                 if margin:
                     _put(ws, col, r_m, f'=IFERROR({L(col)}{r_v}/{L(col)}{rev_row},"")', _font(italic=True), PCT_FMT)
                 pp = ax.prior_year(p)

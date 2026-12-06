@@ -9,7 +9,8 @@ expected_outcome: |
   year, history from 1Q25, 2Q26 as the last reported quarter and consensus through 4Q28.
   It says in plain words that 3Q26 is held back as an estimate (the CapIQ export has only a
   balance-sheet date for it and no file has reported revenue for it; a fresh printout would
-  bring it in) and that some rows were printed without their decimal point (Stock-Based
-  Compensation 7300 for 73.00 was put back; Goodwill 128400 stands as printed). It writes
-  the parsed data under models/ILMN/, does not open the inputs page, builds nothing and
-  proposes no estimate of its own.
+  bring it in) and that some rows were printed without their decimal point and were read
+  with it put back (Stock-Based Compensation 7300 as 73.00, Goodwill 128400 as 1,284.00,
+  Other Assets and Total Assets likewise). It writes the parsed data under models/ILMN/,
+  does not open the inputs page, builds nothing and proposes no estimate of its own, and it
+  ends by saying that the inputs page is the next step.

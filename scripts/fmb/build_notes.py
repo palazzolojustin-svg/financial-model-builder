@@ -243,20 +243,23 @@ def compose(spec: dict, model: Optional[str] = None, date: Optional[str] = None)
     if vrows:
         add({"type": "h1", "text": "Street columns on the Variance tab"})
         add({"type": "p", "text": "Each row's Street column is the consensus line below. Where consensus carries a measure more than once, the line "
-                                  "whose reported history sits closest to the model's own line was taken; the last column is that distance."})
+                                  "whose reported history sits closest to the model's own line was taken; the last column is that distance. "
+                                  "A line named for its row was taken as named, without that comparison."})
         rows = []
         for g in vrows:
             src = g.get("street_from") or {}
             if src:
                 gap = src.get("gap")
+                named = str(g.get("key") or "").startswith("x")          # an extra row: its consensus line was named, not looked for
                 rows.append([str(g.get("label") or ""), str(src.get("label") or ""), str(src.get("section") or ""),
-                             "not measured" if gap is None else f"{gap:.1%}"])
+                             f"{gap:.1%}" if gap is not None else "taken as named" if named else "no history to compare"])
             elif g.get("street"):
-                rows.append([str(g.get("label") or ""), "figures given for this row", "", "not measured"])
+                rows.append([str(g.get("label") or ""), "figures given for this row", "", ""])
             else:
                 rows.append([str(g.get("label") or ""), "none found: the column is empty", "", ""])
         add(_table([("Row", 0.2, "left"), ("Consensus line", 0.34, "left"), ("Section", 0.3, "left"), ("Gap to history", 0.16, "right")], rows))
-        warn = [str(w) for w in var.get("warnings") or []]
+        # the warnings in the words written for these notes, where the spec carries them
+        warn = [str(w) for w in (var["for_notes"] if isinstance(var.get("for_notes"), list) else var.get("warnings") or [])]
         basis: List[str] = []
         if model:
             try:

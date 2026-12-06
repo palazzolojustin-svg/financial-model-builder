@@ -142,13 +142,17 @@ def propose_inputs(data: dict, overrides: Optional[dict] = None, files: Optional
     # revenue tree: segment lines first, business-breakdown lines as candidates
     # Bloomberg's "Segment Revenue" page runs on into highlight items (adjusted income, cash); keep revenue lines only
     seg = [l for l in data["lines"] if (l.get("section") or "").lower().startswith("segment revenue") and not l["pct"] and not NON_REVENUE.search(l["label"])]
-    seen, tree = set(), []
+    seen, tree, used = set(), [], set()
     for l in seg:
         if l["label"] in seen:
             continue
         seen.add(l["label"])
         al, asec = _annual_match(data, l["label"])
-        tree.append({"id": _slug(l["label"]), "label": l["label"], "parent": "", "kind": "growth", "data_label": l["label"], "data_section": l.get("section") or "",
+        lid, n = _slug(l["label"]), 2
+        while lid in used:              # two labels that read as one id: the later line gets a number
+            lid, n = f"{_slug(l['label'])}_{n}", n + 1
+        used.add(lid)
+        tree.append({"id": lid, "label": l["label"], "parent": "", "kind": "growth", "data_label": l["label"], "data_section": l.get("section") or "",
                      "annual_data_label": al, "annual_data_section": asec})
     candidates = []
     for l in data["lines"]:

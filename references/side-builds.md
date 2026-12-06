@@ -60,7 +60,7 @@ Colour rule (`styles.color_for`), applied whenever `color` is omitted:
 | formula with `!`, including every resolved token | green `FF008000` (link) |
 | label, `null` | black |
 
-Two consequences. A typed input written as arithmetic (`=0.0621895854934938*10000`, `=(5.36/5.06-1)*10000`) is a formula and comes out black: set `"color": "FF0000FF"` on it, as the Spotify specs do, so it reads as an input. Never set blue on a formula containing `!`: `verify` scans every cell from column D rightwards on every tab except Tearsheet and the dividers, and reports a cross-sheet link coloured blue or a local formula coloured green as a colour violation (column C is outside the scan; follow the rule there anyway). Red text is for the analyst's own commentary only.
+Two consequences. A typed input written as arithmetic (`=0.06*10000`, `=(5.50/5.00-1)*10000`) is a formula and comes out black: set `"color": "FF0000FF"` on it, as the Spotify specs do, so it reads as an input. Never set blue on a formula containing `!`: `verify` scans every cell from column D rightwards on every tab except Tearsheet and the dividers, and reports a cross-sheet link coloured blue or a local formula coloured green as a colour violation (column C is outside the scan; follow the rule there anyway). Red text is for the analyst's own commentary only.
 
 Formats you will use (`styles.NUMBER_FORMATS`; a key avoids escaping backslashes and quotes in JSON):
 
@@ -170,39 +170,39 @@ After the build: `.map.json` `drivers[id]` is the driver's Active row; the Base 
 
 ## 5. The Spotify examples
 
-Both specs went under `side_builds_specs` in the decisions file of the rebuilt model; every cell carries `fmt`, `bold`, `italic`, `color`, `fill` (`null` where unset).
+Both specs went under `side_builds_specs` in the decisions file of the rebuilt model; every cell carries `fmt`, `bold`, `italic`, `color`, `fill` (`null` where unset). The layout, the formats and the formulas below are the two tabs' own; the figures quoted are illustrative, and the labels are described, not copied.
 
-### ARPU Bridge (feeds `prem_arpu_g`, "Premium ARPU Growth y/y Ex. Add-ons")
+### ARPU Bridge (feeds `prem_arpu_g`, a growth driver in bps)
 
 `zoom` 70; widths A 2.0, B 59.875, C 9.375, D 9.0, E 37.0, F 9.0, G 9.0, H 56.25, I 9.0 (plus V 10.875, AD 9.0); merges `B2:C2`, `B23:C25`, `B34:C35`. Read left to right:
 
 | Area | Content |
 |---|---|
-| B2 | title `27E Pricing Increase ARPU Bridge`, bold |
-| B3:C6 | US pricing walk: `(+) Seq CC y/y ARPU Accel. Between 1Q26 and 2Q26` 170, `(-) Incr. QoQ Contribution from Add-ons for 2Q26` 14, `(+) Lapped Benelux Tailwind` 10 (blue italic, `bps`), `Net Number of Months in (2Q26 - 1Q26) With U.S Px Incr` 2 (blue italic, no format) |
-| B7:C7 | `Net Impact of U.S Pxing Increase` `=(C3-C4+C5)*3/C6`, bold, fill `E8E8E8` |
-| B8:C11 | the same walk for the international increase; output C11 `=(C8-C9)*3/C10`, fill `E8E8E8` |
-| B12:C13 | `Street Est. CC ARPU y/y 2027E ex. Px Incr` 200 (input), `Total ARPU y/y CC growth` C13 `=C12+C11+C7` (bold, fill `E8E8E8`) |
-| B14:C15 | `(-) Contribution y/y ARPU Growth from Add-ons 27E Base Case` C14 `=U14` (blue italic), `Total ARPU y/y CC growth Ex. Add-ons` C15 `=C13-C14` (bold, fill `E8E8E8`) |
-| E2:F14 | `Our Estimates` (bold italic header): Q1 27..Q4 27 in F3:F6 as `=0.0621895854934938*10000` etc. (blue italic, `bps`), FY 27 F7 `=C15`, Q1 28..Q4 28 F8:F11 numbers, FY 28 F12 `=C33`, FY 29 500, FY 30 250 (bold) |
-| H14, I13:AB14 | period labels `3Q25` .. `FY2030E` in I13:AB13 (bold), `Premium ARPU Growth Contribution from Add Ons y/y` in H14 with one value per period in I14:AB14 (bold italic, `bps`) |
-| B17:C22 | street estimates Q1 27E..FY 27E (italic blue; FY row bold italic), `Our Δ to Street` C22 `=C13-C21`, bold italic, fill `FFFF00` |
-| B26:C33 | FY28 block: street estimates typed as `=(5.36/5.06-1)*10000` (blue italic), `Our Estimate` C31 `=C30+C22*4/5`, add-on contribution 127, `28E ARPU y/y Ex. Add-ons CC` C33 `=C31-C32` |
+| B2 | the title, bold |
+| B3:C6 | the first pricing walk: three typed inputs in `bps`, each label opening with `(+)` or `(-)` (for example 150, 15 and 10, blue italic), and the number of months the increase runs (2, blue italic, no format) |
+| B7:C7 | its net impact `=(C3-C4+C5)*3/C6`, bold, fill `E8E8E8` |
+| B8:C11 | the same walk for a second price increase; output C11 `=(C8-C9)*3/C10`, fill `E8E8E8` |
+| B12:C13 | the Street's growth before the increases (a typed input, for example 200) and the total C13 `=C12+C11+C7` (bold, fill `E8E8E8`) |
+| B14:C15 | a contribution taken out, C14 `=U14` (blue italic), and the total net of it C15 `=C13-C14` (bold, fill `E8E8E8`) |
+| E2:F14 | `Our Estimates` (bold italic header): the four quarters of the first year in F3:F6, typed as arithmetic such as `=0.06*10000` (blue italic, `bps`), the year F7 `=C15`, the next year's quarters F8:F11 typed, its year F12 `=C33`, the two annual-only years typed (bold) |
+| H14, I13:AB14 | period labels `3Q25` .. `FY2030E` in I13:AB13 (bold), one memo line named in H14 with one value per period in I14:AB14 (bold italic, `bps`) |
+| B17:C22 | the Street's estimates by quarter and for the year (italic blue; the year row bold italic), `Our Δ to Street` C22 `=C13-C21`, bold italic, fill `FFFF00` |
+| B26:C33 | the next year's block: Street estimates typed as ratios such as `=(5.50/5.00-1)*10000` (blue italic), `Our Estimate` C31 `=C30+C22*4/5`, a typed contribution, and the net figure C33 `=C31-C32` |
 | B23, B34 | the analyst's red italic commentary (merged), carried over from their model |
 
-The Base case links to F3:F6 and F8:F11 divided by 10000. In a fresh build the I14:AB14 row should be tokens, one per cell (`={Revenue Build!arpu_addon_contrib@3Q25}` ...; that line is already in bps), and the street cells can link to the consensus rows: `=({Revenue Build!ext.consensus.prem_arpu.pct_yoy@1Q27})*10000` reproduces C17 (588bps).
+The Base case links to F3:F6 and F8:F11 divided by 10000. In a fresh build the I14:AB14 row should be tokens, one per cell (`={Revenue Build!arpu_addon_contrib@3Q25}` ...; that line is already in bps), and the street cells can link to the consensus rows: `=({Revenue Build!ext.consensus.prem_arpu.pct_yoy@1Q27})*10000` reproduces C17.
 
-### Margin Bridge (feeds `prem_gm`, "Premium Gross Margin")
+### Margin Bridge (feeds `prem_gm`, a margin driver)
 
 `zoom` 49; widths A 1.875, B 61.375, C 13.0, D 19.0, E 29.375, F 25.375, G 16.875, I 17.25, J 16.875; merges `B2:C2`, `B19:C23`, `B24:C24`. Four blocks:
 
 | Area | Content |
 |---|---|
-| B2:C18 | marketplace contribution bridge: C3 street GM contribution 72 (`bps`), C4 2025 GP contribution 640 (`amount`), C5 `={Revenue Build!prem_rev@FY2025}` (the only token: a green link to FY2025 Premium Revenue), C6 `=C4/C5*10000`, C7 `=C6+C3`, C8 `=C7+C3`, C9:C10 typed growth 0.1499 / 0.154 (`0.0%`; better as `{Revenue Build!prem_rev.pct_yoy@FY2026}`), C11:C12 implied GP growth (bold), C13 historical CAGR 0.41 (blue), C14 `Our Estimate` `=C13+(I6/10000)` (bold), C15 `=C6*(1+C14)/(1+C9)`, C16 `∆ to street` `=(C15-C6)-(C7-C6)` with fill `FFFF00` on B16 and C16, C17:C18 the same for 27E |
-| E2:G7, I2:I6 | ISRCs uploaded per day by year (F blue inputs, G `=F4/F3-1` in `0.0%`), key input I3 0.04 (`0%`, fill `FFFFCC`), I6 `=I3*G7*10000` (`bps`, bold) |
-| B24:C33 | pricing increase margin bridge: C25 160 (input), C26 `=(C15-C6)/4`, C27 40, C28 50, C29 `=C25-C26-C27+C28` (bold), C30:C33 `∆ to street 26E`..`29E` `=$C$29-E36` etc. (bold), labels bold italic on `FFFF00` |
-| B35:G48 | street table: C `Prem GM %` (blue, `0.0%`), D `y/y change in GM` (blue, `bps`), E `Street Accretion from Pxing` `=D36-$C$3`, F `Our Estimates y/y` `=D36+C16` and `=D41+C31+C18`, G `∆ to street` `=F36-D36` with fill `FFFF00`; FY rows bold |
-| I35:J50 | `Our Estimates` hand-off: `Q3 26 Prem GM %` J36 0.3497 .. `Q4 28 Prem GM %` J47 (blue, `0.0%`), FY rows J38 `=C36+0.28%` (forced blue), J43, J48 (bold, not linked), `FY 29` J49 0.39, `FY 30` J50 0.392 |
+| B2:C18 | a contribution bridge: C3 the Street's margin contribution (typed, `bps`), C4 a typed gross profit figure (`amount`), C5 `={Revenue Build!prem_rev@FY2025}` (the only token: a green link to a revenue line of the model), C6 `=C4/C5*10000`, C7 `=C6+C3`, C8 `=C7+C3`, C9:C10 typed growth rates (`0.0%`; better as `{Revenue Build!prem_rev.pct_yoy@FY2026}`), C11:C12 the growth they imply (bold), C13 a historical growth rate (blue), C14 `Our Estimate` `=C13+(I6/10000)` (bold), C15 `=C6*(1+C14)/(1+C9)`, C16 `∆ to street` `=(C15-C6)-(C7-C6)` with fill `FFFF00` on B16 and C16, C17:C18 the same for the next year |
+| E2:G7, I2:I6 | a small history table by year (F blue inputs, G `=F4/F3-1` in `0.0%`), the key input I3 (`0%`, fill `FFFFCC`), I6 `=I3*G7*10000` (`bps`, bold) |
+| B24:C33 | a second bridge: C25 a typed input, C26 `=(C15-C6)/4`, C27 and C28 typed, C29 `=C25-C26-C27+C28` (bold), C30:C33 `∆ to street` for four years, `=$C$29-E36` etc. (bold), labels bold italic on `FFFF00` |
+| B35:G48 | the street table: C the Street's margin (blue, `0.0%`), D its change year on year (blue, `bps`), E `=D36-$C$3`, F `Our Estimates y/y` `=D36+C16` and `=D41+C31+C18`, G `∆ to street` `=F36-D36` with fill `FFFF00`; FY rows bold |
+| I35:J50 | the `Our Estimates` hand-off: one margin per quarter from J36 to J47 (blue, `0.0%`, for example 0.350), the year rows J38 `=C36+0.25%` (forced blue), J43, J48 (bold, not linked), the two annual-only years typed in J49 and J50 |
 
 The Base case links to J36, J37, J39:J42, J44:J47, J49, J50 with no scaling. The hand-off column is the pattern to copy: one row per driver period, in period order, so the links read straight down.
 
@@ -268,7 +268,7 @@ Where a line is a formula of another, give each period either a figure or a form
 | Bridge step | label `(+) ...` / `(-) ...`; value italic blue with `fmt` `bps` (counts such as months unformatted) |
 | Subtotal / output | bold black formula, fill `E8E8E8`, `top` + `bottom`; label bold |
 | Delta to street | label `∆ to street` (`∆` U+2206, as the builds' delta rows) bold italic, value bold, fill `FFFF00` on both cells, `fmt` `bps` |
-| Street inputs | italic blue; FY rows bold italic; quoted prices as `=(5.36/5.06-1)*10000` with forced blue |
+| Street inputs | italic blue; FY rows bold italic; quoted prices as `=(5.50/5.00-1)*10000` with forced blue |
 | Hand-off cells | blue (italic for quarters, bold for FY rows), `bps` or `pct_plain` to match the driver, one period per row |
 | Percentages | `pct_plain` (`0.0%`); `0%` for whole-percent key inputs |
 | Key single input | fill `FFFFCC` (light yellow), as on the Driver Grid |

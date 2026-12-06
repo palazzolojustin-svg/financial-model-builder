@@ -451,7 +451,7 @@ class SheetBuilder:
                 return "#MISSING"
             return r
 
-        out = TOKEN_RE.sub(sub, dsl)
+        out = TOKEN_RE.sub(sub, dsl.strip())         # a space typed before the "=" is no part of the formula
         if missing:
             return None
         if not out.startswith("="):

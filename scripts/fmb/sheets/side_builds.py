@@ -3,8 +3,8 @@ small cell/table spec so the house style is kept without hand-formatting.
 
 spec = {
   "name": "ARPU Bridge", "zoom": 70, "widths": {"B": 59.9, "C": 9.4, ...},
-  "cells": [ {"cell": "B2", "value": "27E Pricing ARPU Bridge", "bold": true},
-             {"cell": "C3", "value": 170, "fmt": "bps"},
+  "cells": [ {"cell": "B2", "value": "Pricing ARPU Bridge", "bold": true},
+             {"cell": "C3", "value": 150, "fmt": "bps"},
              {"cell": "C7", "value": "=(C3-C4+C5)*3/C6", "fmt": "bps", "bold": true, "fill": "E8E8E8"} ],
   "period_tables": [ {"anchor": "B13", "from": "1Q26", "lines": {
         "samples": {"label": "Clinical samples (k)", "fmt": "amount", "values": {"1Q26": 410, ...}, "dsl": "=[samples@py]*1.12", "fy": "sum"},

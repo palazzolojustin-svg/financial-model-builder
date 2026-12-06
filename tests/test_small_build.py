@@ -228,6 +228,55 @@ def test_setup_periods_in_the_decisions():
     assert res["inputs"]["setup"]["last_quarterly_estimate"] == "4Q28"                    # what is not a quarter is not used
 
 
+def test_a_typed_number_too_long_to_be_a_figure_is_none():
+    from fmb import inputs_page
+    assert inputs_page.num("12") == 12.0 and inputs_page.num("(1,250)") == -1250.0 and inputs_page.num("5.2%") == 5.2
+    # digits past what a number can hold are no figure, typed or given as a number
+    for given in ("9" * 400, "(" + "9" * 400 + ")", "-" + "9" * 400, 10 ** 400, float("inf"), float("nan"), "inf", "nan", "1e999"):
+        assert inputs_page.num(given) is None, str(given)[:12]
+
+
+def test_the_fiscal_year_end_month_is_a_month_or_an_open_item():
+    data = C.company()
+    ans = C.answers(data)
+    month = lambda res: res["inputs"]["setup"]["fiscal_year_end_month"]                    # noqa: E731
+    for given, want in ((6, 6), ("6", 6), ("June", 6), ("jun", 6), ("Sept.", 9), (12.0, 12)):
+        res = C.resolve(ans, data, {"setup": {"fiscal_year_end_month": given}})
+        assert month(res) == want and "setup:fiscal_year_end_month" not in C.items(res), (given, month(res))
+    # what is not a month is not used, and is an open item in place of an error that stops the reading
+    for given in ("notamonth", 13, 0, 6.5, "Ju", True, [6], float("nan"), float("inf"), -float("inf"), 10 ** 400, "nan", "inf"):
+        res = C.resolve(ans, data, {"setup": {"fiscal_year_end_month": given}})
+        item = C.items(res)["setup:fiscal_year_end_month"]
+        assert month(res) == 12 and item["status"] == "open" and item["text"] == str(given), (given, item)
+        assert item["about"] == ("fiscal year end month in the decisions is not a month (a number from 1 to 12, or the month's name), so it is "
+                                 "not used: the model's years end in December"), item
+    # the same on the page, where the box takes anything typed; a month in the decisions then settles it
+    typed = C.answers(data)
+    typed["setup"]["fyEnd"] = "13"
+    res = C.resolve(typed, data, {})
+    item = C.items(res)["setup:fiscal_year_end_month"]
+    assert month(res) == 12 and item["text"] == "13" and item["about"].startswith("fiscal year end month is not a month"), item
+    res = C.resolve(typed, data, {"setup": {"fiscal_year_end_month": 9}})
+    assert month(res) == 9 and "setup:fiscal_year_end_month" not in C.items(res)
+    typed["setup"]["fyEnd"] = "September"
+    res = C.resolve(typed, data, {})
+    assert month(res) == 9 and "setup:fiscal_year_end_month" not in C.items(res)
+
+
+def test_a_line_added_under_another_spelling_of_its_id_is_the_same_line():
+    data = C.company()
+    ans = C.answers(data)
+    plain = C.resolve(ans, data, {"revenue_tree_add": [{"id": "service", "label": "Services"}]})
+    loose = C.resolve(ans, data, {"revenue_tree_add": [{"id": " Service ", "label": "Services"}]})
+    assert loose["inputs"]["revenue_tree"] == plain["inputs"]["revenue_tree"]             # one line, replaced; not a second line of that name
+    assert [r["label"] for r in loose["inputs"]["revenue_tree"] if r["id"] == "service"] == ["Services"]
+    # a new line under a parent spelt another way goes under that parent, and names it the way the tree does
+    res = C.resolve(ans, data, {"revenue_tree_add": [{"id": "memo", "label": "Memo line", "parent": "PRODUCT", "kind": "kpi"}]})
+    tree = res["inputs"]["revenue_tree"]
+    at = [r["id"] for r in tree]
+    assert at.index("memo") == at.index("product") + 1 and tree[at.index("memo")]["parent"] == "product", at
+
+
 SIDE = {"name": "Unit Build", "period_tables": [{"anchor": "B4", "from": "1Q26", "lines": {
     "units": {"label": "Units (k)", "fmt": "amount", "values": {"1Q26": 48, "2Q26": 50}, "fy": "sum"},
     "price": {"label": "Revenue per unit", "values": {pid: 8.0 for pid in ("1Q26", "2Q26", "3Q26", "4Q26")}, "fy": "avg"},

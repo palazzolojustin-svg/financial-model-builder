@@ -84,39 +84,39 @@ def start_state():
                 "defrev_pct", "capex", "debt_change", "buybacks", "dividends", "stock_issued", "rsu_tax"]:
         stmt[gid] = {"cased": False, "vals": {}, "src": "Bloomberg consensus"}
     for p in P11:
-        stmt["tax_rate"]["vals"]["Active|" + p] = "20.5"
+        stmt["tax_rate"]["vals"]["Active|" + p] = "21.0"
     return {
-        "setup": {"ticker": "ILMN", "currency": "USD", "units": "mm", "lastReported": "3Q26", "through": "4Q28", "annualYears": "2029, 2030",
+        "setup": {"ticker": "TEST", "currency": "USD", "units": "mm", "lastReported": "3Q26", "through": "4Q28", "annualYears": "2029, 2030",
                   "cases": "5", "target1": "YE2027", "target2": "YE2028", "metric": "EV/EBITDA", "position": "Short",
-                  "company": "Illumina", "exchange": "NASDAQ", "priceFeed": "ILMN US Equity", "priceSource": "Bloomberg", "fallbackPrice": "",
+                  "company": "Test Company", "exchange": "NASDAQ", "priceFeed": "TEST US Equity", "priceSource": "Bloomberg", "fallbackPrice": "",
                   "historyStarts": "1Q25", "annualHistory": "2023, 2024", "fyEnd": "12", "author": "Analyst, A", "comments": "From this page",
                   "coverTab": "Cover"},
         "drivers": [
-            {"id": "d1", "sec": "rev", "name": "Sequencing Instruments Growth y/y",
-             "how": "I want this reflected as a yoy growth rate driver for Sequencing Instruments revenue", "cased": True,
-             "vals": vals(five([-5.2, -7.0, -11.1, 1.8, -3.8, 3.9, 4.3, 3.3, 9.7, -1.9, 3.0])), "instr": "",
-             "ref": "rev.seq_instruments", "name0": "Seq Instruments (proposed)", "how0": "proposed how"},
+            {"id": "d1", "sec": "rev", "name": "Hardware Growth y/y",
+             "how": "I want this reflected as a yoy growth rate driver for Hardware revenue", "cased": True,
+             "vals": vals(five([-4.5, -3.0, -2.0, 1.0, -1.5, 2.0, 2.5, 3.0, 3.5, -0.5, 4.0])), "instr": "",
+             "ref": "rev.hardware", "name0": "Hardware (proposed)", "how0": "proposed how"},
             {"id": "d2", "sec": "rev", "name": "Region B Consumables y/y",
              "how": "I want this reflected as a yoy growth rate driver for Region B consumables", "cased": False,
-             "vals": vals({"Active": [-12.5, -14.1, -16.2, -21.2, -5.8, -4.2, -4.3, -0.5, -3.8, 22.9, -10.1]}), "instr": ""},
+             "vals": vals({"Active": [-9.0, -8.0, -7.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0, 10.0, -5.0]}), "instr": ""},
             {"id": "d3", "sec": "rev", "name": "Customer Rebates (Revenue Reduction)", "how": "Absolute $mm taken off total revenue",
              "cased": False, "vals": {}, "instr": "Zero in every forecast period"},
             {"id": "d4", "sec": "cost", "name": "Product Gross Margin %",
              "how": "Gross margin % on Product revenue, so product COGS is revenue x (1 - this)", "cased": True,
-             "vals": vals({"Disaster": [67.9, 68.0, 68.7, 68.8, 67.7, 69.0, 69.5, 69.2, 68.1, 69.4, 68.9],
-                           "Bear": [68.9, 69.0, 69.7, 69.8, 68.7, 70.0, 70.5, 70.2, 69.1, 70.4, 69.9],
-                           "Base": [69.9, 70.0, 70.7, 70.8, 70.1, 71.0, 71.5, 71.2, 70.5, 71.5, 71.1],
-                           "Bull": [70.9, 71.0, 71.7, 71.8, 70.7, 72.0, 72.5, 72.2, 71.1, 72.4, 71.9],
-                           "Blowout": [71.9, 72.0, 72.7, 72.8, 71.7, 73.0, 73.5, 73.2, 72.1, 73.4, 72.9]}), "instr": ""},
+             "vals": vals({"Disaster": [58.0, 58.2, 58.4, 58.6, 58.8, 59.0, 59.2, 59.4, 59.6, 59.8, 60.0],
+                           "Bear": [59.0, 59.2, 59.4, 59.6, 59.8, 60.0, 60.2, 60.4, 60.6, 60.8, 61.0],
+                           "Base": [60.0, 60.2, 60.4, 60.6, 60.8, 61.0, 61.2, 61.4, 61.6, 61.8, 62.0],
+                           "Bull": [61.0, 61.2, 61.4, 61.6, 61.8, 62.0, 62.2, 62.4, 62.6, 62.8, 63.0],
+                           "Blowout": [62.0, 62.2, 62.4, 62.6, 62.8, 63.0, 63.2, 63.4, 63.6, 63.8, 64.0]}), "instr": ""},
             {"id": "d5", "sec": "cost", "name": "Service Gross Margin %", "how": "Gross margin % on Service revenue", "cased": True,
              "vals": {}, "instr": "Please anchor to consensus numbers for Base and all other cases are a sensitivity of 1pt step"},
         ],
         "stmt": stmt,
         "mult": {"vals": {"Blowout|wt": "10", "Bull|wt": "20", "Base|wt": "40", "Bear|wt": "20", "Disaster|wt": "10",
-                          "Blowout|t1": "28", "Bull|t1": "24", "Base|t1": "18", "Bear|t1": "15", "Disaster|t1": "13",
-                          "Blowout|t2": "26", "Bull|t2": "22", "Base|t2": "16", "Bear|t2": "13", "Disaster|t2": "11"}, "instr": ""},
-        "dcf": {"vals": {"tax_rate|v": "20.5", "rfr|v": "4.93", "beta|v": "1.47", "erp|v": "4.42", "kd_after_tax|v": "4.45",
-                         "equity_weight|v": "94", "diluted_shares|v": "153"},
+                          "Blowout|t1": "20", "Bull|t1": "18", "Base|t1": "15", "Bear|t1": "12", "Disaster|t1": "10",
+                          "Blowout|t2": "19", "Bull|t2": "17", "Base|t2": "14", "Bear|t2": "11", "Disaster|t2": "9"}, "instr": ""},
+        "dcf": {"vals": {"tax_rate|v": "21.0", "rfr|v": "4.00", "beta|v": "1.20", "erp|v": "5.00", "kd_after_tax|v": "4.00",
+                         "equity_weight|v": "90", "diluted_shares|v": "100"},
                 "instr": "Exit multiple is the YE2028 multiple less 2 turns in every case"},
         "side": [{"id": "s1", "tab": "Consumables Mix", "what": "Back-solve the mix by end market from history."}],
         "vrows": [{"id": "v1", "name": "Consumables Revenue", "what": "The consumables line on the Revenue Build, with % yoy"}],
@@ -162,7 +162,7 @@ class Live:
 
 
 tmp = Path(tempfile.mkdtemp(prefix="fmb_smoke_"))
-out_path = tmp / "ILMN_answers.json"
+out_path = tmp / "TEST_answers.json"
 live = Live(start_state(), out_path, idle_timeout=600)
 foreign = []
 
@@ -183,7 +183,7 @@ with sync_playwright() as p:
     check("font resolves to Garamond", "Garamond" in page.evaluate("getComputedStyle(document.body).fontFamily"))
     check("eleven period columns", page.locator(".grid.head thead th:not(.gap):not(.plain)").count() == 11)
     v0 = page.locator(".est").first.locator("tbody tr").nth(2).locator("input.c").first.input_value()
-    check("negative percent shows in parentheses", v0 == "(5.2%)", v0)
+    check("negative percent shows in parentheses", v0 == "(4.5%)", v0)
     check("24 statement drivers, each with a casing switch", page.locator(".stmt .chk").count() == 24, page.locator(".stmt .chk").count())
     vt_table = lambda: page.locator("#var ~ table.drv").first
     vr = lambda: vt_table().locator("tbody.xr tr:has(input)")
@@ -192,7 +192,7 @@ with sync_playwright() as p:
     check("extra rows number on from the standard ones", vr().first.locator("td.n").inner_text().strip() == "6", vr().first.locator("td.n").inner_text())
     check("nav links to the Variance Tab", page.locator('nav a[href="#var"]').count() == 1)
     check("the old Variance Rows line is gone", page.locator("[data-other=variance]").count() == 0)
-    check("title and heading come from the served ticker", page.title() == "ILMN Model Inputs" and page.locator("h1").inner_text() == "ILMN Model Inputs", page.title())
+    check("title and heading come from the served ticker", page.title() == "TEST Model Inputs" and page.locator("h1").inner_text() == "TEST Model Inputs", page.title())
     check("the served comment is pinned on its cell", "has-note" in cls(page.locator("td[data-key='drv:d1|Base|3Q27E']")))
     check("Delta Rows line is gone", page.locator("[data-other=deltas]").count() == 0 and "Delta Rows" not in page.inner_text("body"))
     check("the sample-reload footer is gone", page.locator("footer").count() == 0 and "Reload Sample" not in page.inner_text("body"))
@@ -200,10 +200,10 @@ with sync_playwright() as p:
 
     # ---- a setup edit followed straight away by a click: the click must still land
     n0 = rev().locator("tbody tr").count()
-    page.locator("[data-setup=ticker]").fill("ILMQ")
+    page.locator("[data-setup=ticker]").fill("TESU")
     page.click("button[data-act=add][data-sec=rev]")
     check("one click adds a driver straight after a setup edit", rev().locator("tbody tr").count() == n0 + 1, rev().locator("tbody tr").count())
-    check("title follows the ticker", page.locator("h1").inner_text() == "ILMQ Model Inputs", page.locator("h1").inner_text())
+    check("title follows the ticker", page.locator("h1").inner_text() == "TESU Model Inputs", page.locator("h1").inner_text())
     check("new row is focused", page.evaluate("document.activeElement.classList.contains('name')"))
     rev().locator("input.name").last.fill("Consumables Unit Growth")
     how = rev().locator("textarea.how").last
@@ -214,11 +214,11 @@ with sync_playwright() as p:
     check("grid carries the driver name", new.count() == 1)
     check("cased grid has five case rows plus Active", new.locator("tbody tr").count() == 6)
     t = page.locator("[data-setup=ticker]")
-    t.fill("ILMN")
+    t.fill("TEST")
     t.press("Tab")
     check("tabbing out of a setup box keeps the keyboard in setup", page.evaluate("document.activeElement.dataset.setup") == "currency",
           page.evaluate("document.activeElement.dataset.setup || document.activeElement.tagName"))
-    check("title is back", page.locator("h1").inner_text() == "ILMN Model Inputs")
+    check("title is back", page.locator("h1").inner_text() == "TEST Model Inputs")
 
     # ---- the draft goes to the session
     def draft_has(text):
@@ -229,7 +229,7 @@ with sync_playwright() as p:
           page.locator("#status").inner_text())
     st = page_server.load_page_state(out_path) or {}
     d1s = [d for d in st.get("drivers", []) if d["id"] == "d1"]
-    check("the draft keeps the fields the page never shows", d1s and d1s[0].get("ref") == "rev.seq_instruments" and d1s[0].get("name0") == "Seq Instruments (proposed)", d1s)
+    check("the draft keeps the fields the page never shows", d1s and d1s[0].get("ref") == "rev.hardware" and d1s[0].get("name0") == "Hardware (proposed)", d1s)
     check("the draft has no deltas key", "deltas" not in (st.get("other") or {}), st.get("other"))
 
     # ---- casing switch, and the one line carrying into Base and back
@@ -383,13 +383,13 @@ with sync_playwright() as p:
           d["comments"] == [{"on": "Active, 2Q27E", "text": "Lapping the stocking order", "key": "drv:d2|Active|2Q27E"}], d["comments"])
     check("payload says what unit the driver is in", d["unit"] == "%", d.get("unit"))
     check("payload carries id, null ref and null proposed on a plain driver", d["id"] == "d2" and d["ref"] is None and d["proposed"] is None, (d["id"], d["ref"], d["proposed"]))
-    s1 = [x for x in payload["drivers"] if x["name"].startswith("Sequencing Instruments")][0]
-    check("payload carries ref and proposed through the edits", s1["ref"] == "rev.seq_instruments" and s1["proposed"] == {"name": "Seq Instruments (proposed)", "how": "proposed how"}, (s1["ref"], s1["proposed"]))
+    s1 = [x for x in payload["drivers"] if x["name"].startswith("Hardware")][0]
+    check("payload carries ref and proposed through the edits", s1["ref"] == "rev.hardware" and s1["proposed"] == {"name": "Hardware (proposed)", "how": "proposed how"}, (s1["ref"], s1["proposed"]))
     check("the served comment keeps its key", s1["comments"][:1] == [{"on": "Base, 3Q27E", "text": "Sample comment. It lands on this cell in Drivers & Casing.", "key": "drv:d1|Base|3Q27E"}], s1["comments"])
     sg = [x for x in payload["drivers"] if x["name"] == "Service Gross Margin %"][0]
     check("a note whose cell is gone is not placed and has no key", sg["comments"] == [{"on": "not placed", "text": "Orphan note", "key": None}], sg["comments"])
     check("payload keeps both numbers and instruction", sg["values"]["Base"]["4Q26E"] == "54.6" and "consensus" in sg["instruction"])
-    check("payload numbers are plain", s1["values"]["Base"]["4Q26E"] == "-5.2", s1["values"]["Base"].get("4Q26E"))
+    check("payload numbers are plain", s1["values"]["Base"]["4Q26E"] == "-4.5", s1["values"]["Base"].get("4Q26E"))
     check("payload lists 24 statement drivers", len(payload["statement_drivers"]) == 24, len(payload["statement_drivers"]))
     vt = payload.get("variance_tab") or {}
     check("payload carries the extra variance rows", vt.get("extra_rows") == [
@@ -398,7 +398,7 @@ with sync_playwright() as p:
     check("payload lists the 13 standard variance rows", len(vt.get("standard_rows") or []) == 13, vt.get("standard_rows"))
     check("payload no longer has variance_rows or delta_rows", "variance_rows" not in payload and "delta_rows" not in payload, list(payload))
     shot = payload.get("buyside_screenshot")
-    check("the screenshot data URL became a file name", shot == "ILMN_answers_buyside.png" and (tmp / shot).exists(), shot)
+    check("the screenshot data URL became a file name", shot == "TEST_answers_buyside.png" and (tmp / shot).exists(), shot)
     check("the saved page state still holds the screenshot", (page_server.load_page_state(out_path) or {}).get("other", {}).get("shot", "").startswith("data:image/png"))
     keys = {"page_version", "setup", "periods", "cases", "drivers", "statement_drivers", "statement_comments", "multiples", "dcf",
             "side_builds", "variance_tab", "buyside_screenshot", "anything_else"}

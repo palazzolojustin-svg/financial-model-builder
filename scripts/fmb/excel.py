@@ -100,25 +100,56 @@ def find_excel() -> str:
     raise RuntimeError("Excel not found")
 
 
+_MISSED = {"last": None}      # the last window call that failed, for the words of a start that timed out
+
+
+def _window_errors() -> tuple:
+    """What a call on a window raises when the window has gone or the call is refused: the window library's own
+    error, and the system's. Anything else (a name that is not there, a wrong argument) is a fault to be seen."""
+    try:
+        import pywintypes
+        return (pywintypes.error, OSError)
+    except ImportError:
+        return (OSError,)
+
+
+WINDOW_GONE = 1400            # the system's code for a call on a window that is no longer there
+
+
+def _quietly(fn, *args, missed=None):
+    """One call on the windows of a starting Excel. A window can go away between the moment it is listed and the
+    moment it is used (a dialog that closes on the first key sent to it): that is one look lost, not a session that
+    failed, and the next look comes half a second to a second later. Returns `missed` for a call that failed that
+    way. An error other than the window's having gone is kept for the message of a start that times out; a window
+    that has gone is routine and says nothing of why a start failed."""
+    try:
+        return fn(*args)
+    except _window_errors() as e:
+        code = getattr(e, "winerror", None)
+        if code is None and e.args:
+            code = e.args[0]
+        if code != WINDOW_GONE:
+            _MISSED["last"] = e
+        return missed
+
+
 def _excel7_hwnd(pid: int) -> Optional[int]:
     import win32gui
     import win32process
     found = []
 
-    def top(h, _):
-        try:
-            _, p = win32process.GetWindowThreadProcessId(h)
-        except Exception:
-            return True
-        if p == pid and win32gui.GetClassName(h) == "XLMAIN":
-            def child(ch, acc):
-                if win32gui.GetClassName(ch) == "EXCEL7":
-                    acc.append(ch)
-                return True
-            win32gui.EnumChildWindows(h, child, found)
+    def child(ch, acc):
+        if _quietly(win32gui.GetClassName, ch) == "EXCEL7":
+            acc.append(ch)
         return True
 
-    win32gui.EnumWindows(top, None)
+    def top(h, _):
+        owner = _quietly(win32process.GetWindowThreadProcessId, h)
+        if owner and owner[1] == pid and _quietly(win32gui.GetClassName, h) == "XLMAIN":
+            _quietly(win32gui.EnumChildWindows, h, child, found)
+        return True
+
+    _quietly(win32gui.EnumWindows, top, None)
     return found[0] if found else None
 
 
@@ -130,55 +161,105 @@ def _dismiss_startup_dialogs(pid: int) -> int:
     import win32gui
     import win32process
     BM_CLICK = 0x00F5
-    hits = []
+    hits, nui = [], []
 
     def top(h, _):
-        try:
-            _, p = win32process.GetWindowThreadProcessId(h)
-        except Exception:
-            return True
-        if p == pid and win32gui.GetClassName(h) == "#32770" and win32gui.IsWindowVisible(h):
-            hits.append(h)
+        owner = _quietly(win32process.GetWindowThreadProcessId, h)
+        if owner and owner[1] == pid and _quietly(win32gui.IsWindowVisible, h):
+            kind = _quietly(win32gui.GetClassName, h)
+            if kind == "#32770":
+                hits.append(h)
+            elif kind == "NUIDialog":             # Office's own dialogs (the "recovered files" message) are of this kind
+                nui.append(h)
         return True
 
-    win32gui.EnumWindows(top, None)
-    # Office's own dialogs (the "recovered files" message) are NUIDialog windows, not #32770
-    nui = []
+    _quietly(win32gui.EnumWindows, top, None)
 
-    def top2(h, _):
-        try:
-            _, p = win32process.GetWindowThreadProcessId(h)
-        except Exception:
-            return True
-        if p == pid and win32gui.GetClassName(h) == "NUIDialog" and win32gui.IsWindowVisible(h):
-            nui.append(h)
+    def child(ch, acc):
+        if (_quietly(win32gui.GetClassName, ch) == "Button"
+                and str(_quietly(win32gui.GetWindowText, ch) or "").replace("&", "").strip().upper() in ("OK", "YES", "CLOSE", "DON'T SAVE")):
+            acc.append(ch)
         return True
 
-    win32gui.EnumWindows(top2, None)
     n = 0
     for h in hits:
         buttons = []
-
-        def child(ch, acc):
-            if win32gui.GetClassName(ch) == "Button" and win32gui.GetWindowText(ch).replace("&", "").strip().upper() in ("OK", "YES", "CLOSE", "DON'T SAVE"):
-                acc.append(ch)
-            return True
-
-        win32gui.EnumChildWindows(h, child, buttons)
+        if _quietly(win32gui.EnumChildWindows, h, child, buttons, missed=False) is False:
+            continue                  # its buttons could not be listed this time: it is left for the next look, not closed unseen
         if buttons:
-            win32gui.SendMessage(buttons[0], BM_CLICK, 0, 0)
-            n += 1
+            _quietly(win32gui.SendMessage, buttons[0], BM_CLICK, 0, 0)
         else:
-            win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
-            n += 1
+            _quietly(win32gui.PostMessage, h, win32con.WM_CLOSE, 0, 0)
+        n += 1
     for h in nui:
-        # Enter activates the default button (OK); WM_CLOSE as a fallback
+        # Enter activates the default button (OK); WM_CLOSE as a fallback. The dialog may be gone after the first key.
         for target in (h,) + tuple(_children(h)[:3]):
-            win32gui.PostMessage(target, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
-            win32gui.PostMessage(target, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
-        win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+            _quietly(win32gui.PostMessage, target, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
+            _quietly(win32gui.PostMessage, target, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
+        _quietly(win32gui.PostMessage, h, win32con.WM_CLOSE, 0, 0)
         n += 1
     return n
+
+
+def _under(key) -> list:
+    import winreg
+    names = []
+    while True:
+        try:
+            names.append(winreg.EnumKey(key, len(names)))
+        except OSError:
+            return names
+
+
+def _held(key) -> list:
+    import winreg
+    values = []
+    while True:
+        try:
+            values.append(winreg.EnumValue(key, len(values))[1])
+        except OSError:
+            return values
+
+
+def forget_recovery(folder: str, base: str = r"Software\Microsoft\Office") -> int:
+    """Take out of Excel's list of documents to recover the entries that name a file in `folder`, a session's own
+    temporary folder. An Excel that had to be ended leaves its workbook in that list, and every later start of
+    Excel then opens on the 'recovered files' message, for a copy that no longer exists. Only an entry that names
+    the folder is touched (the folder's own name between two separators, which no other document carries); returns
+    how many went."""
+    name = Path(str(folder)).name.lower()
+    if os.name != "nt" or len(name) < 8:
+        return 0
+    import winreg
+    text = "\\" + name + "\\"
+    marks = [text.encode("utf-16-le"), text.encode("utf-8")]
+
+    def names_it(value) -> bool:
+        if isinstance(value, (bytes, bytearray)):
+            return any(mark in bytes(value).lower() for mark in marks)
+        return isinstance(value, str) and text in value.lower()
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as office:
+            versions = _under(office)
+    except OSError:
+        return 0
+    gone = 0
+    for version in versions:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, f"{base}\\{version}\\Excel\\Resiliency\\DocumentRecovery") as listed:
+                for entry in _under(listed):
+                    try:
+                        with winreg.OpenKey(listed, entry) as k:
+                            mine = any(names_it(v) for v in _held(k))
+                        if mine:
+                            winreg.DeleteKey(listed, entry)
+                            gone += 1
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return gone
 
 
 def _children(h: int) -> list:
@@ -189,10 +270,7 @@ def _children(h: int) -> list:
         acc.append(ch)
         return True
 
-    try:
-        win32gui.EnumChildWindows(h, cb, out)
-    except Exception:
-        pass
+    _quietly(win32gui.EnumChildWindows, h, cb, out)
     return out
 
 
@@ -323,6 +401,7 @@ class ExcelSession:
             args.append("/r")
         args.append(self.work)
         self.proc = subprocess.Popen(args)
+        _MISSED["last"] = None
         t0 = time.time()
         hwnd = None
         while time.time() - t0 < self.timeout:
@@ -334,7 +413,9 @@ class ExcelSession:
                 raise RuntimeError("Excel exited before opening the workbook (another instance may have taken the file)")
             time.sleep(0.5)
         if not hwnd:
-            raise RuntimeError("timed out waiting for Excel to open the workbook")
+            missed = _MISSED["last"]
+            raise RuntimeError("timed out waiting for Excel to open the workbook"
+                               + (f" (the last call on its windows that failed: {missed!r})" if missed is not None else ""))
         last = None
         t1 = time.time()
         want = Path(self.work).name.lower()
@@ -410,6 +491,12 @@ class ExcelSession:
                     self.proc.wait(timeout=10)
                 except Exception:
                     pass
+            if self._dir:
+                # an Excel that was ended, or went down by itself, leaves the copy in its list of documents to recover
+                try:
+                    forget_recovery(self._dir)
+                except Exception:
+                    pass              # a list that cannot be read or changed does not stop the way out
         saved, self._saved = self._saved, False
         try:
             if saved:

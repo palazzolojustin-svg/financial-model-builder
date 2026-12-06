@@ -1,9 +1,11 @@
-"""The Excel session's handling of the file, tested without Excel: the copy it works on and what goes back."""
+"""The Excel session's handling of the file, tested without Excel: the copy it works on and what goes back, the
+look at a starting Excel's windows, and what an Excel that had to be ended leaves in the list of documents to recover."""
 import ctypes
 import os
 import stat
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -288,6 +290,248 @@ def test_a_copy_that_cannot_go_back_is_said_and_the_original_stays():
             assert [p.name for p in Path(t).iterdir()] == [model.name]                   # the staging file is gone too
     finally:
         excel.time.sleep = real_sleep
+
+
+try:
+    import pywintypes
+    _WindowError = pywintypes.error
+except ImportError:                      # the window library is not installed: the system's own error stands in
+    _WindowError = OSError
+
+
+class _Gone(_WindowError):
+    """What a call on a window raises once the window is no longer there."""
+
+
+def _windows(table, listed_but_gone=(), closes_on_the_first_key=()):
+    """Stand-ins for the three window modules over a table {handle: {"pid", "kind", "text", "visible", "children", "top"}}:
+    (the modules by name, the messages sent, the handles that have closed)."""
+    gui, proc, con = types.ModuleType("win32gui"), types.ModuleType("win32process"), types.ModuleType("win32con")
+    con.WM_CLOSE, con.WM_KEYDOWN, con.WM_KEYUP, con.VK_RETURN = 0x10, 0x100, 0x101, 0x0D
+    sent, closed = [], set()
+
+    def window(h):
+        if h not in table or h in closed:
+            raise _Gone(1400, "PostMessage", "Invalid window handle.")
+        return table[h]
+
+    def enum_windows(each, extra):
+        for h in [h for h, w in table.items() if w.get("top")] + list(listed_but_gone):
+            each(h, extra)
+
+    def enum_children(h, each, extra):
+        for ch in window(h).get("children", []):
+            each(ch, extra)
+
+    def message(h, msg, w, l):
+        window(h)
+        sent.append((h, msg))
+        if h in closes_on_the_first_key and msg == con.WM_KEYDOWN:
+            closed.add(h)                                        # the dialog takes the key and closes: what follows finds no window
+
+    gui.EnumWindows, gui.EnumChildWindows, gui.PostMessage, gui.SendMessage = enum_windows, enum_children, message, message
+    gui.GetClassName = lambda h: window(h)["kind"]
+    gui.GetWindowText = lambda h: window(h).get("text", "")
+    gui.IsWindowVisible = lambda h: window(h).get("visible", True)
+    proc.GetWindowThreadProcessId = lambda h: (1, window(h)["pid"])
+    return {"win32gui": gui, "win32process": proc, "win32con": con}, sent, closed
+
+
+def test_a_window_that_goes_away_while_the_dialogs_are_dismissed_does_not_stop_the_look():
+    table = {10: {"top": True, "pid": 7, "kind": "NUIDialog", "children": [11]},             # the "recovered files" message
+             11: {"pid": 7, "kind": "NetUIHWND"},
+             20: {"top": True, "pid": 7, "kind": "#32770", "children": [21, 22]},
+             21: {"pid": 7, "kind": "Button", "text": "&Help"},
+             22: {"pid": 7, "kind": "Button", "text": "&OK"},
+             30: {"top": True, "pid": 7, "kind": "XLMAIN", "children": [31, 32]},
+             31: {"pid": 7, "kind": "EXCEL2"},
+             32: {"pid": 7, "kind": "EXCEL7"},
+             40: {"top": True, "pid": 9, "kind": "#32770", "children": [41]},                 # another program's dialog
+             41: {"pid": 9, "kind": "Button", "text": "OK"},
+             50: {"top": True, "pid": 7, "kind": "#32770", "visible": False, "children": [51]},
+             51: {"pid": 7, "kind": "Button", "text": "OK"}}
+    fakes, sent, closed = _windows(table, listed_but_gone=[60], closes_on_the_first_key=[10])
+    real = {name: sys.modules.get(name) for name in fakes}
+    sys.modules.update(fakes)
+    try:
+        # the message closes on the first key, so every later message to it finds no window: the dialogs are still counted and the look goes on
+        assert excel._dismiss_startup_dialogs(7) == 2
+        assert (22, 0x00F5) in sent and (10, 0x100) in sent, sent                             # OK clicked on the one, Enter sent to the other
+        assert not [m for m in sent if m[0] in (21, 40, 41, 50, 51)], sent                    # not Help, not another program's, not a hidden one
+        assert 10 in closed and excel._excel7_hwnd(7) == 32 and excel._excel7_hwnd(9) is None
+        closed.add(20)
+        assert excel._dismiss_startup_dialogs(7) == 0
+        # a dialog whose buttons cannot be listed this time is left for the next look: not closed unseen, not counted
+        closed.clear()
+        del sent[:]
+        listing = fakes["win32gui"].EnumChildWindows
+        fakes["win32gui"].EnumChildWindows = lambda h, each, extra: (_ for _ in ()).throw(_Gone(5, "EnumChildWindows", "Access is denied."))
+        assert excel._dismiss_startup_dialogs(7) == 1 and not [m for m in sent if m[0] in (20, 21, 22)], sent      # the message alone
+        fakes["win32gui"].EnumChildWindows = listing
+        # a list of windows that cannot be read at all is a look that found nothing, and the error is kept
+        fakes["win32gui"].EnumWindows = lambda each, extra: (_ for _ in ()).throw(_Gone(5, "EnumWindows", "Access is denied."))
+        assert excel._dismiss_startup_dialogs(7) == 0 and excel._excel7_hwnd(7) is None
+        assert isinstance(excel._MISSED["last"], _Gone) and "Access is denied." in repr(excel._MISSED["last"]), excel._MISSED
+        # a fault that is not a window's going (a name the library does not have) is not passed over
+        fakes, sent, closed = _windows(table)
+        del fakes["win32gui"].GetClassName
+        sys.modules.update(fakes)
+        for look in (excel._excel7_hwnd, excel._dismiss_startup_dialogs):
+            try:
+                look(7)
+                raise AssertionError("a fault in the look went by unseen")
+            except AttributeError:
+                pass
+    finally:
+        for name, module in real.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
+def _drop_tree(winreg, path):
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+            for sub in excel._under(k):
+                _drop_tree(winreg, path + "\\" + sub)
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+    except OSError:
+        pass
+
+
+def test_an_excel_that_had_to_be_ended_is_taken_out_of_the_list_of_documents_to_recover():
+    if os.name != "nt":
+        assert excel.forget_recovery("/tmp/tmpab12cd34") == 0
+        return
+    import winreg
+    base = "Software\\fmb-selftest-%d" % os.getpid()                 # a key of the test's own, made here and removed below
+    folder = "C:\\Users\\someone\\AppData\\Local\\Temp\\tmpab12cd34"
+    mine, other = folder.upper() + "\\T_model.xlsx", "C:\\Users\\someone\\AppData\\Local\\Temp\\tmpzz99yy88\\T_model.xlsx"
+
+    def entry(version, name, value, kind=None):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, f"{base}\\{version}\\Excel\\Resiliency\\DocumentRecovery\\{name}") as k:
+            winreg.SetValueEx(k, name, 0, kind or (winreg.REG_BINARY if isinstance(value, bytes) else winreg.REG_SZ), value)
+
+    def listed(version):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, f"{base}\\{version}\\Excel\\Resiliency\\DocumentRecovery") as k:
+                return sorted(excel._under(k))
+        except OSError:
+            return None
+
+    try:
+        entry("16.0", "A1", b"\x04\x00\x00\x00" + mine.encode("utf-16-le") + b"\x00\x00")           # the session's copy, as Excel writes it
+        entry("16.0", "B2", b"\x04\x00\x00\x00" + other.encode("utf-16-le") + b"\x00\x00")          # another session's
+        entry("16.0", "C3", b"\x07" + mine.encode("utf-16-le"))                                       # the same path one byte along
+        entry("16.0", "D4", mine)                                                                     # held as text
+        entry("16.0", "E5", b"\x04\x00" + "C:\\work\\tmpab12cd34.xlsx".encode("utf-16-le"))            # a file of that name elsewhere: not the folder
+        entry("15.0", "F6", mine.encode("utf-8"))                                                     # every version's list is read
+        winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + "\\Common").Close()                         # a key with no such list under it
+        assert excel.forget_recovery("C:\\tmp") == 0                                                  # too short a name to tell a folder by
+        assert excel.forget_recovery(folder, base=base + "\\none") == 0
+        assert listed("16.0") == ["A1", "B2", "C3", "D4", "E5"]
+        assert excel.forget_recovery(folder, base=base) == 4
+        assert listed("16.0") == ["B2", "E5"] and listed("15.0") == [], (listed("16.0"), listed("15.0"))
+        assert excel.forget_recovery(folder, base=base) == 0                                          # nothing of the session's is left
+    finally:
+        _drop_tree(winreg, base)
+    assert listed("16.0") is None
+
+
+class _Process:
+    """An Excel that does not go when it is asked to."""
+    pid = 7
+
+    def __init__(self):
+        self.ended = False
+
+    def poll(self):
+        return 0 if self.ended else None
+
+    def kill(self):
+        self.ended = True
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def test_a_start_that_times_out_names_the_last_window_call_that_failed():
+    fakes, _, _ = _windows({})
+    fakes["win32gui"].EnumWindows = lambda each, extra: (_ for _ in ()).throw(_Gone(5, "EnumWindows", "Access is denied."))
+    real = {name: sys.modules.get(name) for name in fakes}
+    real_forget, real_sleep, real_popen = excel.forget_recovery, excel.time.sleep, excel.subprocess.Popen
+    sys.modules.update(fakes)
+    excel.forget_recovery, excel.time.sleep, excel.subprocess.Popen = (lambda folder: 0), (lambda s: None), (lambda args: _Process())
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            model = Path(t) / "T_model.xlsx"
+            _book(model, "as built")
+            for fails_with, words in ((5, " (the last call on its windows that failed: "), (1400, ""), (None, "")):
+                if fails_with == 1400:
+                    # a window that went away between two looks is routine: it is not given as the reason for the time-out
+                    fakes["win32gui"].EnumWindows = lambda each, extra: (_ for _ in ()).throw(_Gone(1400, "EnumWindows", "Invalid window handle."))
+                elif fails_with is None:
+                    fakes["win32gui"].EnumWindows = lambda each, extra: None       # the windows can be listed, and Excel's is not among them
+                s = ExcelSession(str(model), timeout=0.2)
+                s._private_copy()
+                try:
+                    s._open("excel.exe")
+                    raise AssertionError("a start with no window went through")
+                except RuntimeError as e:
+                    assert str(e).startswith("timed out waiting for Excel to open the workbook" + words), str(e)
+                    assert ("Access is denied." in str(e)) == (fails_with == 5), str(e)
+                    assert "Invalid window handle" not in str(e), str(e)
+                finally:
+                    s.close(force=True)
+            assert _a1(model) == "as built"
+    finally:
+        excel.forget_recovery, excel.time.sleep, excel.subprocess.Popen = real_forget, real_sleep, real_popen
+        for name, module in real.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
+def test_the_session_forgets_its_own_copy_when_its_excel_is_gone():
+    calls = []
+    real_forget, real_sleep = excel.forget_recovery, excel.time.sleep
+    # the stand-in notes the folder, whether it was still there, and whether the session's Excel had ended by then
+    excel.forget_recovery, excel.time.sleep = (lambda folder: calls.append((folder, os.path.isdir(folder), s.proc.ended)) or 1), (lambda s: None)
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            model = Path(t) / "T_model.xlsx"
+            _book(model, "as built")
+            s = ExcelSession(str(model))
+            s._private_copy()
+            folder, s.proc = s._dir, _Process()
+            s.close()
+            assert calls == [(folder, True, True)], calls                   # asked once Excel was gone, for the session's own folder, still there
+            assert not os.path.isdir(folder)
+            del calls[:]
+            s = ExcelSession(str(model))                                     # no Excel was started: nothing to forget
+            s._private_copy()
+            s.close()
+            assert calls == []
+            os.environ["FMB_EXCEL_IN_PLACE"] = "1"                           # opened where it is: the folder is the analyst's own, never named
+            try:
+                s = ExcelSession(str(model))
+                s._private_copy()
+                s.proc = _Process()
+                s.close()
+            finally:
+                del os.environ["FMB_EXCEL_IN_PLACE"]
+            assert s.proc.ended and calls == []
+            for fault in (OSError("the registry said no"), RuntimeError("something else")):
+                excel.forget_recovery = lambda folder, fault=fault: (_ for _ in ()).throw(fault)
+                s = ExcelSession(str(model))                                 # a list that cannot be read does not stop the way out
+                s._private_copy()
+                folder, s.proc = s._dir, _Process()
+                s.close()
+                assert not os.path.isdir(folder) and _a1(model) == "as built"
+    finally:
+        excel.forget_recovery, excel.time.sleep = real_forget, real_sleep
 
 
 if __name__ == "__main__":
