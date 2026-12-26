@@ -70,7 +70,7 @@ Columns: A key (hidden column), B field, C value (yellow), D help. `read_inputs`
 | `adj_sbc_addback` | `Y` `N` | Y adds SBC back in the non-GAAP reconciliation (adjusted figures exclude SBC); N for companies whose non-GAAP results keep SBC as an expense: the `(+) Stock-Based Compensation` row is omitted and `(+) Other Adjustments` history is computed without it. `auto` (the page flow sets it; it can also be typed) reads it off the reported figures; a key that is absent counts as Y |
 | `build_rows` | `drivers` `full` | not in the table. Anything not starting with `full` (or no key) is `drivers`: the build sheets drop the period-on-period variance rows and the delta rows (section 8). `full` keeps them |
 | `valuation_multiple` | `EV/EBITDA` `EV/EBIT` `EV/Sales` `P/E` `P/FCF` | not in the table; default EV/EBITDA; unknown text falls back to it. Metric line: `adj_ebitda` else `ebitda`; `adj_oi` else `op_inc_is`; `total_rev`; `adj_eps` else `eps_dil`; `fcf`. P/E values per share, P/FCF on equity, the others on enterprise value. A multiple whose lines the model lacks falls back to EBITDA |
-| `position`, `multiple_step` | `Long` `Short`; number | not in the table; the Position and Multiple Step (x) cells of the Tactical R/R inputs on the Tearsheet; text starting with S is Short, default Long; step default 0.1 |
+| `position` | `Long` `Short` | not in the table; the Position cell on the Tearsheet, which the R/R lines read; text starting with S is Short, default Long |
 
 ## 4. Data Files
 

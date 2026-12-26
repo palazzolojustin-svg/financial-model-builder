@@ -199,6 +199,7 @@ var DCF = [
 
 var INIT = window.FMB_INIT;
 var TOKEN = (INIT && typeof INIT.token === 'string') ? INIT.token : '';
+var OFFLINE = (INIT && typeof INIT.offline === 'string') ? INIT.offline : '';      // a copy opened as a file: Done saves the state under this name
 
 function emptyState(){
   var stmt = {};
@@ -265,7 +266,7 @@ var state = loadState(INIT && INIT.state);
 var app = document.getElementById('app');
 var pop = document.getElementById('pop');
 var dragId = null, pendingDone = false, saveTimer = null, down = false, late = false, view = 'form';
-var statusText = '', finished = false, sending = false, shotMsg = '';
+var statusText = '', finished = false, sending = false, shotMsg = '', unsaved = false;
 
 /* ---------- helpers ---------- */
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -590,12 +591,13 @@ function sendDraft(){
     });
 }
 function save(){
+  if (OFFLINE){ unsaved = true; statusText = 'Kept in this tab only until Done'; showStatus(); return; }
   clearTimeout(saveTimer);
   saveTimer = setTimeout(sendDraft, 600);
 }
 /* closing or reloading the tab inside the debounce: send the draft now */
 window.addEventListener('pagehide', function(){
-  if (finished) return;
+  if (finished || OFFLINE) return;
   if (saveTimer){
     clearTimeout(saveTimer); saveTimer = null;
     try { navigator.sendBeacon('/draft?k=' + encodeURIComponent(TOKEN), new Blob([JSON.stringify({state: state})], {type:'application/json'})); } catch (e) {}
@@ -604,12 +606,14 @@ window.addEventListener('pagehide', function(){
   try { navigator.sendBeacon('/ping?bye=1&k=' + encodeURIComponent(TOKEN), new Blob(['{}'], {type:'application/json'})); } catch (e) {}
 });
 window.addEventListener('pageshow', function(e){
-  if (!e.persisted || finished) return;
+  if (!e.persisted || finished || OFFLINE) return;
   fetch('/ping', {method:'POST', headers:{'Content-Type':'application/json', 'X-FMB-Token':TOKEN}, body:'{}'}).catch(function(){});
 });
+/* a copy opened as a file has nowhere to send a draft: the browser asks before what was typed is lost */
+window.addEventListener('beforeunload', function(e){ if (OFFLINE && unsaved){ e.preventDefault(); e.returnValue = ''; } });
 /* tells the session the page is still open */
 setInterval(function(){
-  if (finished) return;
+  if (finished || OFFLINE) return;
   fetch('/ping', {method:'POST', headers:{'Content-Type':'application/json', 'X-FMB-Token':TOKEN}, body:'{}'}).catch(function(){});
 }, 10000);
 
@@ -815,6 +819,13 @@ app.addEventListener('mouseover', function(e){
 });
 
 /* ---------- Done ---------- */
+function handOver(msg){                     // the state as a file; the session writes the answers from it
+  var a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify({version: 1, state: state})], {type:'application/json'}));
+  a.href = url; a.download = OFFLINE; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
+  pendingDone = false; unsaved = false; statusText = 'Saved as a file'; showStatus();
+  msg.textContent = 'Saved as ' + OFFLINE + ' in your downloads. Attach that file to the chat. After a change, press Done again.';
+}
 function done(){
   var P = periods().map(function(p){ return p.id; }), C = caseList(), msg = document.getElementById('msg');
   Array.prototype.forEach.call(app.querySelectorAll('.need'), function(el){ el.classList.remove('need'); });
@@ -840,6 +851,7 @@ function done(){
     var first = app.querySelector('.need'); if (first) first.scrollIntoView({block:'center', behavior:'smooth'});
     return;
   }
+  if (OFFLINE){ handOver(msg); return; }
   var clean = function(v){ var n = num(v); return isNaN(n) ? String(v).trim() : String(n); };
   var cleanAll = function(o){ var out = {}; Object.keys(o).forEach(function(k){ out[k] = clean(o[k]); }); return out; };
   var pick = function(o, rows){

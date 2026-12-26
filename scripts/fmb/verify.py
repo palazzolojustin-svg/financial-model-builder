@@ -6,8 +6,10 @@
 2. Excel recalculation (Windows + pywin32): opens the workbook in a hidden Excel,
    recalculates, scans every used cell for error values, asks Excel for circular references,
    reads the check rows (balance sheet, cash, margin build) and saves so the file carries cached values.
-   Without Excel (another platform, pywin32 missing, Excel not starting) the report says that the
+   Without Excel on Windows (pywin32 missing, Excel not starting) the report says that the
    workbook was not recalculated and what was therefore not looked at; the file is left as it was.
+   On another platform the same checks run on the skill's own calculator (sheet_session.py), and the
+   report names it; what it cannot calculate it names, and then the model is not "ok".
 3. The Variance tab (with the spec): scenario cell at 0, what-if table present, Mine equal to the
    model, and the Street lines on the same basis as the model lines they sit beside.
 """
@@ -150,22 +152,24 @@ def _blank_price_cell(wb) -> Optional[str]:
 
 
 def recalc_with_excel(path: str, visible: bool = False) -> dict:
-    """Recalculate in Excel via COM. Returns error cells and check-row values.
+    """Recalculate in Excel via COM (elsewhere than on Windows, with the skill's own calculator, which
+    answers to the same names). Returns error cells and check-row values.
 
     A model with no share price in it (the live feed is not loaded and no fallback price was typed)
     shows an error in every cell that divides by the price. Those are a missing input, not a broken
     model, so the scan is repeated with a stand-in price: "errors" are the cells still in error with
     a price in place, "price_pending" the ones that only wait for the price. The stand-in is taken
     out again before the file is saved."""
-    try:
-        import pythoncom  # noqa: F401
-        import win32com.client  # noqa: F401
-    except Exception as e:  # pragma: no cover
-        return {"skipped": f"pywin32 not available: {e}"}
-    from .excel import ExcelSession
+    from .sheet_session import open_session, uses_excel
+    if uses_excel():
+        try:
+            import pythoncom  # noqa: F401
+            import win32com.client  # noqa: F401
+        except Exception as e:  # pragma: no cover
+            return {"skipped": f"pywin32 not available: {e}"}
     path = str(Path(path).resolve())
     out: dict = {}
-    with ExcelSession(path) as xl:
+    with open_session(path) as xl:
         app, wb = xl.app, xl.wb
         app.CalculateFullRebuild()
         errors, checks = _scan(wb)
@@ -267,7 +271,7 @@ def revenue_tie(path: str) -> List[str]:
 
 def case_metric_checks(path: str) -> dict:
     """Whether each case's block on the Tearsheet holds that case's own figure. As built, every block reads the
-    selected case through a link; the per-case figures are typed in by the `cases` step, which needs Excel.
+    selected case through a link; the per-case figures are typed in by the `cases` step.
     Needs the map written beside the model; {} when there is none or the Tearsheet has no case blocks."""
     mp_path = Path(path).with_suffix(".map.json")
     if not mp_path.exists():
@@ -289,8 +293,10 @@ def case_metric_checks(path: str) -> dict:
     out: dict = {"typed": not live}
     if live:
         out["live"] = live
+        from .sheet_session import uses_excel
         out["note"] = ("These case blocks still read the selected case through a link, so every case shows the same figure and the "
-                       "price targets of the other cases are wrong. The `cases` step types each case's own figure in (it needs Excel).")
+                       "price targets of the other cases are wrong. The `cases` step types each case's own figure in"
+                       + (" (it needs Excel)." if uses_excel() else "."))
     return out
 
 
@@ -371,17 +377,38 @@ def variance_checks(path: str, spec: Optional[dict] = None, values: bool = True)
     return out
 
 
+def selected_case(path: str, spec: Optional[dict]) -> Optional[str]:
+    """What is wrong with the case the model is set to (Drivers & Casing!B5): a name that is no case of the
+    model finds no driver row, and every driver then reads zero without an error to show for it."""
+    names = [str(c) for c in (spec or {}).get("cases") or []]
+    if not names:
+        return None
+    wb = load_workbook(path, read_only=True)
+    try:
+        if "Drivers & Casing" not in wb.sheetnames:
+            return None
+        v = wb["Drivers & Casing"]["B5"].value
+    finally:
+        wb.close()
+    if str(v or "").lower() in [n.lower() for n in names]:                    # Excel matches the name whatever its capitals
+        return None
+    return f"Drivers & Casing!B5 selects {v!r}, which is not a case of this model ({', '.join(names)}): every driver reads zero until it is one of them."
+
+
 def verify(path: str, recalc: bool = True, spec_path: Optional[str] = None) -> dict:
+    from .sheet_session import ENGINE, uses_excel
+    excel = uses_excel()
     report = {"file": path, "static": static_checks(path)}
+    if not excel:
+        report["engine"] = ENGINE
     if not recalc:
         report["recalc"] = {"skipped": "recalculation was switched off for this run"}
-    elif not sys.platform.startswith("win"):
-        report["recalc"] = {"skipped": "there is no Excel on this machine to recalculate with"}
     else:
         try:
             report["recalc"] = recalc_with_excel(path)
-        except Exception as e:  # Excel would not start, or the session was lost: the file on disk is as it was
-            report["recalc"] = {"skipped": f"Excel could not be driven ({type(e).__name__}: {str(e)[:300]})"}
+        except Exception as e:  # Excel would not start, the session was lost, or something cannot be calculated here: the file on disk is as it was
+            report["recalc"] = {"skipped": f"Excel could not be driven ({type(e).__name__}: {str(e)[:300]})" if excel
+                                else f"the model could not be calculated ({type(e).__name__}: {str(e)[:1500]})"}
     # "ok" covers what was checked. Without a recalculation that is the file itself (formulas that point
     # nowhere, tool names, the recorded path), not its numbers: no error cells, check rows or loops were looked at.
     report["recalculated"] = "skipped" not in report["recalc"]
@@ -408,7 +435,8 @@ def verify(path: str, recalc: bool = True, spec_path: Optional[str] = None) -> d
         # the side-build tabs and the driver sheet are where a loop gets written, so they are listed first
         side = {str(b.get("name") or "") for b in (spec or {}).get("side_builds") or []}
         cells = sorted(rc["circular"], key=lambda c: 0 if c.split("!")[0] in side else (1 if c.startswith("Drivers & Casing!") else 2))
-        report["circular"] = ("Excel finds a circular reference (cells that are formulas of each other) and names these cells, the likeliest first: "
+        report["circular"] = (("Excel finds a circular reference (cells that are formulas of each other) and names these cells" if excel
+                               else "There is a circular reference: these cells are formulas of each other") + ", the likeliest first: "
                               + ", ".join(cells) + ". The model would open with a warning and the cells in the loop would not calculate.")
     try:
         report["variance_tab"] = variance_checks(path, spec, values=report["recalculated"])
@@ -430,6 +458,11 @@ def verify(path: str, recalc: bool = True, spec_path: Optional[str] = None) -> d
                                  + ". A revenue line is counted on one sheet and not the other.")
     ok = not report["static"]["issues"] and not report["static"]["fingerprints"] and not (report.get("recalc", {}).get("errors"))
     ok = ok and not rc.get("circular") and not tie
+    ok = ok and (excel or report["recalculated"])       # without Excel to open the model in, numbers nobody has worked out are not passed
+    case = selected_case(path, spec)
+    if case:
+        report["selected_case"] = case
+        ok = False
     ok = ok and not report["package"]["fingerprints"] and not report["package"]["recorded_path"] and not (report["variance_tab"].get("issues"))
     checks = report.get("recalc", {}).get("checks", {})
     for k, vals in checks.items():

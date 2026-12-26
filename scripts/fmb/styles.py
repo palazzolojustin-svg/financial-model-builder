@@ -8,6 +8,9 @@ yellow (FFFFCC), estimate-period headers and sub-section bands are light grey
 """
 from __future__ import annotations
 
+import re
+
+from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -109,6 +112,24 @@ def border(top: bool = False, bottom: bool = False, left: bool = False, right: b
                   left=THIN if left else NO_SIDE, right=THIN if right else NO_SIDE)
 
 
+# Functions Excel took on after 2007 that a formula of the analyst's may use. A workbook file holds them with the prefix
+# _xlfn., which Excel hides; under the bare name the cell shows #NAME? until somebody types the formula again.
+NEWER_FUNCTIONS = frozenset({"IFNA", "IFS", "SWITCH", "XLOOKUP", "MAXIFS", "MINIFS", "CONCAT", "TEXTJOIN", "DAYS", "RANK.EQ", "STDEV.S",
+                             "STDEV.P", "VAR.S", "VAR.P"})
+_MAY_HOLD_ONE = re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(n) for n in sorted(NEWER_FUNCTIONS)) + r")\(", re.I)
+
+
+def as_filed(value):
+    """A formula as a workbook file holds it: the newer functions with their prefix, everything else as written."""
+    if not isinstance(value, str) or not value.startswith("=") or not _MAY_HOLD_ONE.search(value):
+        return value
+    try:
+        tokens = Tokenizer(value).items          # read token by token: the same letters may stand in a text or in a tab's name
+    except TokenizerError:
+        return value
+    return "=" + "".join("_xlfn." + t.value.upper() if t.type == "FUNC" and t.subtype == "OPEN" and t.value[:-1].upper() in NEWER_FUNCTIONS else t.value for t in tokens)
+
+
 def color_for(value) -> str:
     """Apply the colour rule to a cell value: formulas referencing another sheet are
     green, other formulas black, constants blue."""
@@ -125,7 +146,7 @@ def style_cell(cell, value=None, *, fmt: str | None = None, bold: bool = False, 
     """Write a value and apply the house style in one call. Colour defaults to the
     colour rule unless `color` is given."""
     if value is not None:
-        cell.value = value
+        cell.value = as_filed(value)
     c = color or (color_for(cell.value) if cell.value is not None else BLACK)
     cell.font = font(c, bold, italic)
     if fmt:

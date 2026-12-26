@@ -526,6 +526,32 @@ def driver_for(drivers: List[dict], target: str) -> Optional[dict]:
     return None
 
 
+def loops_without_history(d: Optional[dict]) -> bool:
+    """Whether a cost line of this driver is a circle in the reported quarters when it has no reported figures: the line
+    would be worked out from its driver there, and the driver's realised history is read off that line."""
+    if not d or not d.get("id"):
+        return False
+    dtype = d.get("type") or "pct_of_base"
+    return dtype in ("gm_pct", "pct_of_base", "cost_per_unit", "absolute", "yoy_pct") or (dtype == "custom" and d["id"] in _drivers_named(str(d.get("formula") or "")))
+
+
+def cost_of_revenue_from_gross_profit(cost_rows: List[dict], drivers: List[dict], dv: DataView) -> str:
+    """Data that gives revenue and gross profit but no cost of revenue: the difference is read as that line, in the
+    reported quarters and in consensus alike. Returns what the build notes say of it, "" when there is nothing to say."""
+    rows = [r for r in cost_rows if r.get("id") and str(r.get("section", "")).lower().startswith("cogs")]
+    names = ["Cost of Revenue"] + canon.synonyms_of("Cost of Revenue")
+    if len(rows) != 1 or not loops_without_history(driver_for(drivers, clean_id(rows[0]["id"]))) or dv.series(rows[0].get("data_label"), rows[0].get("data_section")) \
+            or dv.first_match(names)[1]:
+        return ""
+    gross = dv.first_match(["Gross Profit"], "GAAP Results")[1] or dv.first_match(["Gross Profit"], None, EXCLUDE["is"])[1]
+    revenue = dv.first_match(["Revenue"] + canon.synonyms_of("Revenue"))[1]
+    worked = {pid: round(revenue[pid] - v, 4) for pid, v in gross.items() if revenue.get(pid) is not None}
+    if not worked:
+        return "The data has neither a cost of revenue nor a gross profit, so the cost of revenue of the reported quarters is left blank and their gross margin shows as 100%."
+    dv.kpi = {**dv.kpi, **{label: worked for label in (names[0], rows[0].get("data_label")) if label}}
+    return "The data has no cost of revenue line, so the cost of revenue is revenue less gross profit."
+
+
 def level_line(node: dict, d: Optional[dict], kind_fmt: str, hist_key: Optional[str], subs: List, extra: dict) -> dict:
     """A KPI or revenue level line driven by driver d (may be None)."""
     lid = node["id"]
@@ -788,11 +814,16 @@ def build_cost_blocks(cost_rows: List[dict], drivers: List[dict], dv: DataView, 
             line["proj_dsl"] = _eq(d["formula"])
         else:
             line["proj_dsl"] = "={" + lid + "@pq}"
-        if not hist:
+        if not hist and loops_without_history(d):
+            line["hist"] = {"kind": "blank"}         # as a revenue line without history
+        elif not hist:
             line["dsl"] = line["proj_dsl"]
         return line
 
     # ---- cost of revenue
+    said = cost_of_revenue_from_gross_profit(rows, drivers, dv)
+    if said:
+        info["points"] = [said]
     blocks.append({"section": "Cost of Revenue", "marker": False})
     cogs_ids = [r["id"] for r in cogs_rows]
     info["cogs_ids"] = cogs_ids
@@ -965,6 +996,20 @@ def top_level_ids(rev_index: Dict[str, dict]) -> List[str]:
 
 
 # ----------------------------------------------------------------------------- statements
+def tax_between(dv: DataView, axis: PeriodAxis, nci: Dict[str, float]) -> Dict[str, float]:
+    """Reported tax of data that has no tax line: what lies between pre-tax income and net income, both read from the
+    same block, so that the two are on one basis. Nothing when the data does have the line (its history was dropped by
+    choice) or lacks one of the two."""
+    names = {label: [label] + canon.synonyms_of(label) for label in ("Income Tax Expense", "Pre-Tax Income", "Net Income")}
+    if dv.first_match(names["Income Tax Expense"], None, EXCLUDE["is"])[1]:
+        return {}
+    for section in ("GAAP Results", None):
+        before, after = (hist_only(dv.first_match(names[label], section, EXCLUDE["is"])[1], axis) for label in ("Pre-Tax Income", "Net Income"))
+        if before or after:
+            return {pid: round(v - after[pid] - nci.get(pid, 0), 4) for pid, v in before.items() if pid in after}
+    return {}
+
+
 def build_statement_blocks(dv: DataView, axis: PeriodAxis, rev_index: dict, cost_info: dict, drivers: List[dict],
                            setup: dict, mapping: Optional[List[dict]] = None) -> Tuple[dict, dict, dict, dict]:
     """IS, CFS and BS blocks plus the DCF configuration derived from them."""
@@ -1067,10 +1112,16 @@ def build_statement_blocks(dv: DataView, axis: PeriodAxis, rev_index: dict, cost
                            fy="sum", fmt=A, gap=False))
     is_blocks.append(L(id="nonop_net", label="Total Non-Operating Income (Expense)", bold=True, top=True, dsl="=" + ("+".join("{" + b + "}" for b in below) if below else "0"), fy="sum", fmt=A))
     is_blocks.append(L(id="pretax", label="Pre-Tax Income", bold=True, dsl="={op_inc_is}+{nonop_net}", fy="sum", fmt=A, gap=False))
+    points: List[str] = []       # what the build decided off the reported figures, for the build notes
     tax_hist = mapped("tax", ["Income Tax Expense", "Income Tax Expense (Benefit)", "Provision for Income Taxes", "Income Taxes"], "GAAP Results", "is") or mapped("tax", ["Income Tax Expense", "Provision for Income Taxes"], None, "is")
+    if not tax_hist:
+        tax_hist = tax_between(dv, axis, mapped("nci", ["Minority Interest in Earnings", "Net Income Attributable to Noncontrolling Interest"]))
+        points.append("The data has no reported income tax, so the tax of the reported quarters is pre-tax income less net income." if tax_hist else
+                      "The model has no reported income tax, so the net income of the reported quarters, and the annual EPS worked out from it, are before tax.")
     if tax_hist:
         DATA["tax"] = tax_hist
-    is_blocks.append(L(id="tax", label="Income Tax Expense", hist="tax" if tax_hist else None, proj_dsl="={pretax}*{tax_rate}", dsl=None if tax_hist else "={pretax}*{tax_rate}", fy="sum", fmt=A, gap=False))
+    # no reported tax: blank in actual columns, since the rate under it is worked out from this line there
+    is_blocks.append(L(id="tax", label="Income Tax Expense", hist="tax" if tax_hist else {"kind": "blank"}, proj_dsl="={pretax}*{tax_rate}", dsl=None, fy="sum", fmt=A, gap=False))
     is_blocks.append(L(id="tax_rate", label="% Tax Rate", kind="pct", italic=True, fmt="pct_s", hist={"kind": "formula", "dsl": "={tax}/{pretax}"},
                        proj_dsl="={drv:tax_rate}", annual_dsl="={drv:tax_rate}", fy="formula", fy_dsl="={tax}/{pretax}"))
     nci_hist = mapped("nci", ["Minority Interest in Earnings", "Net Income Attributable to Noncontrolling Interest"])
@@ -1088,7 +1139,6 @@ def build_statement_blocks(dv: DataView, axis: PeriodAxis, rev_index: dict, cost
     amort_hist = mapped("amort", ["Amortization of Intangible Assets", "Amortization of Intangibles", "Amort. of Goodwill and Intangibles"], None, "memo")
     da_hist = mapped("da", ["Depreciation & Amortization", "Depreciation & Amort., Total", "Depreciation & Amort."], None, "memo")
     da_lines = []
-    points: List[str] = []       # what the build decided off the reported figures, for the build notes
     if dep_hist and amort_hist and da_hist:
         dep_hist, said = tie_depreciation(dep_hist, amort_hist, da_hist)
         if said:
@@ -1158,8 +1208,14 @@ def build_statement_blocks(dv: DataView, axis: PeriodAxis, rev_index: dict, cost
             if aoi is not None and (aoi + non):
                 adj_rate_hist[pid] = round(1 - ani / (aoi + non), 6)
         DATA["adj_tax_rate"] = adj_rate_hist
-        is_blocks.append(L(id="adj_tax_rate", label="% Adjusted Tax Rate", kind="pct", italic=True, fmt="pct_s", hist="adj_tax_rate" if adj_rate_hist else None,
-                           proj_dsl="={drv:adj_tax_rate}", annual_dsl="={drv:adj_tax_rate}", fy="formula", fy_dsl="={adj_tax}/{adj_pretax}", dsl=None if adj_rate_hist else "={drv:adj_tax_rate}"))
+        # without a reported adjusted net income there is no adjusted rate to read. A driver link in the reported quarters would be
+        # circular with the driver's own realised-history link, and a blank would tax those quarters at nothing: they take the reported rate
+        rate_hist = "adj_tax_rate" if adj_rate_hist else {"kind": "formula", "dsl": "={tax_rate}"} if tax_hist else {"kind": "blank"}
+        if not adj_rate_hist:
+            points.append("The data has no adjusted net income, so the adjusted tax rate of the reported quarters is "
+                          + ("the reported tax rate." if tax_hist else "left blank, and their adjusted net income is before tax."))
+        is_blocks.append(L(id="adj_tax_rate", label="% Adjusted Tax Rate", kind="pct", italic=True, fmt="pct_s", hist=rate_hist,
+                           proj_dsl="={drv:adj_tax_rate}", annual_dsl="={drv:adj_tax_rate}", fy="formula", fy_dsl="={adj_tax}/{adj_pretax}", dsl=None))
         is_blocks.append(L(id="adj_ni", label="Adjusted Net Income", bold=True, top=True, dsl="={adj_pretax}-{adj_tax}" + ("-{nci}" if nci_hist else ""), fy="sum", fmt=A,
                            subs=[{"key": "pct_of", "label": "% Adjusted Net Margin", "dsl": "={id}/{total_rev}", "fmt": "pct_s", "italic": True}]))
         is_blocks.append(L(id="adj_ebitda", label="Adjusted EBITDA", bold=True, top=True, dsl="={adj_oi}+" + ("{dep}" if "dep" in da_lines else "{da}"), fy="sum", fmt=A,
@@ -1170,7 +1226,8 @@ def build_statement_blocks(dv: DataView, axis: PeriodAxis, rev_index: dict, cost
         hist = mapped(lid, dict(canon.IS_LINES and [(x[0], x[2]) for x in canon.IS_LINES])[lid])
         if hist:
             DATA[lid] = hist
-        is_blocks.append(L(id=lid, label=label, kind="shares", hist=lid if hist else None, proj_dsl="={drv:" + lid + "}", dsl=None if hist else "={drv:" + lid + "}", fy="avg", gap=False))
+        # no reported count: blank in actual columns, for the same reason as the lines below operating income
+        is_blocks.append(L(id=lid, label=label, kind="shares", hist=lid if hist else {"kind": "blank"}, proj_dsl="={drv:" + lid + "}", dsl=None, fy="avg", gap=False))
     eps_b = mapped("eps_basic", ["Basic EPS", "Basic EPS Excl. Extra Items"], "GAAP Results") or mapped("eps_basic", ["Basic EPS"])
     eps_d = mapped("eps_dil", ["Diluted EPS", "Diluted EPS Excl. Extra Items"], "GAAP Results") or mapped("eps_dil", ["Diluted EPS"])
     if eps_b:
@@ -1709,7 +1766,6 @@ def build_spec(inputs: dict, data: dict) -> dict:
     tearsheet = {"metric_label": ts_in.get("metric_label") or val["metric_label"], "metric_line": metric_line,
                  "metric_sheet": val["metric_sheet"], "bridge": val["bridge"], "multiple_short": val["multiple_short"],
                  "position": "Short" if str(ts_in.get("position") or setup.get("position") or "Long").strip().lower().startswith("s") else "Long",
-                 "multiple_step": float(ts_in.get("multiple_step") or setup.get("multiple_step") or 0.1),
                  "multiple_label": ts_in.get("multiple_label") or "NTM Multiple", "blocks": ts_in.get("blocks") or [],
                  "multiples": ts_in.get("multiples") or {}, "multiple_notes": ts_in.get("multiple_notes") or {},
                  "weights": ts_in.get("weights") or default_weights(cases), "case_metric_values": ts_in.get("case_metric_values") or {},
@@ -1766,7 +1822,7 @@ def build_spec(inputs: dict, data: dict) -> dict:
     if inputs.get("page"):
         spec["page"] = inputs["page"]
     spec["sources"] = sources_used(dv, axis)
-    points = list(extra.get("points") or [])        # what the build decided off the reported figures; printed in the build notes
+    points = (cost_info.get("points") or []) + (extra.get("points") or [])        # what the build decided off the reported figures; printed in the build notes
     points += addup_points(rev_blocks, reported, axis, hist_only(dv.first_match(["Revenue", "Total Revenue", "Total Revenues"])[1], axis))
     points += unread
     if undriven:

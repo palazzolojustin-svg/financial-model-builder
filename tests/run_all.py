@@ -2,14 +2,15 @@
 
 Usage: python tests/run_all.py
 Each test file runs in its own process; the exit code is 0 only when all of them pass.
-(page_smoke.py and page_flow.py drive the inputs page in a headless browser and are run by hand.)
+(page_smoke.py, page_flow.py and page_offline.py drive the inputs page in a headless browser and are run by hand;
+so is compare_engines.py, which compares the skill's own calculator with Excel.)
 """
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SKIP = {"run_all.py", "page_smoke.py", "page_flow.py"}
+SKIP = {"run_all.py", "page_smoke.py", "page_flow.py", "page_offline.py"}
 
 
 def main() -> int:

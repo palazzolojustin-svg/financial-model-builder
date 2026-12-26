@@ -6,7 +6,7 @@ the Tearsheet (`cases`) and to render tabs to PNG (`snapshot`). `fmb <command>` 
 `python "<SKILL>/scripts/fmb_cli.py" <command>`, where `<SKILL>` is the skill folder (`fmb doctor` prints it
 as `skill`).
 
-Contents: the private Excel session; verify; cases; snapshot; doctor and fallbacks.
+Contents: the private Excel session; verify; cases; snapshot; doctor and fallbacks; without Excel: the skill's own calculator; in a cloud session.
 
 ## The private Excel session
 
@@ -80,9 +80,11 @@ the circular cells are not ordered by side build and the Mine and Street checks 
   a column B label starting `% `, `$ `, `bps`, `yoy`, `qoq`, `ex-sbc` or `incremental`, moves out of
   `errors`); `checks` (`{"Sheet rN": [values]}` for
   every row labelled `check`/`Check`, the numbers from column D on); `price_blank`, `price_pending`.
-  When Excel was not driven (`--no-recalc`, a machine that is not Windows, or an Excel that could not
-  be started), `recalc` holds only `skipped`, with the reason.
-- `recalculated`: true when Excel recalculated the workbook. When false, `not_recalculated` says why
+  When nothing was recalculated (`--no-recalc`, an Excel that could not be started, or a cell the
+  calculator cannot work out), `recalc` holds only `skipped`, with the reason.
+- `engine`: only where there is no Excel, the calculator that did the work.
+- `selected_case`: a sentence, present when `Drivers & Casing!B5` holds a name that is not one of the spec's cases.
+- `recalculated`: true when the workbook was recalculated. When false, `not_recalculated` says why
   and that the error cells, the check rows and circular references were not looked at.
 - `price`: a sentence, present only with `price_blank`.
 - `package`: `fingerprints` and `recorded_path`.
@@ -98,8 +100,9 @@ the circular cells are not ordered by side build and the Mine and Street checks 
 
 `ok` is false when `static.issues`, `static.fingerprints`, `recalc.errors`, `recalc.circular`,
 `package.fingerprints` or `variance_tab.issues` is not empty, when `package.recorded_path` is true,
-or when a check row is beyond 0.5. It stays true with `colour_violations`, `warnings`, `price`,
-`variance_tab.basis` and a skipped recalculation, so a report with `"recalculated": false` is not a
+when a check row is beyond 0.5, when `selected_case` is there, or, elsewhere than on Windows, when the
+model was not recalculated. It stays true with `colour_violations`, `warnings`, `price`,
+`variance_tab.basis` and, on Windows, a skipped recalculation, so a report with `"recalculated": false` is not a
 verified model: say that the checks were not run and that the analyst should open the file in Excel. A false `ok` is a defect to fix before delivering. The recalculated workbook
 is saved, so the file carries values for anyone who opens it without recalculating.
 
@@ -136,13 +139,15 @@ on `metric_sheet` (Income Statement by default) in each target block's `metric_p
 the map gives at `tearsheet.metric_cells[case][block label]` (for example `E5` for Base, first block) as a typed input,
 blue and bold, numbers only; recalculates and saves once. It prints `{case: {block label: value}}`,
 plus `not_filled` (`{target or "target, case": why}`) when a target's metric line or period column is
-not in the map, or its cell shows an error: those Tearsheet cells stay empty, so fix the cause and run it again. The statements calculate only the active case, so each
+not in the map, or its cell shows an error: those Tearsheet cells stay empty, so fix the cause and run it again.
+Elsewhere than on Windows a `cases_equal` line names the targets for which every case came to one figure: the
+cases were given nothing of their own that reaches them, which the analyst has to hear before the model is handed over. The statements calculate only the active case, so each
 case's value is typed in.
 
 ## snapshot
 
-`fmb snapshot model.xlsx "Tearsheet!A1:AF60" out.png [scale]` needs Excel, pywin32 and pypdfium2. In a
-read-only session it sets the sheet's print area to the range, fits it to one landscape page, exports
+`fmb snapshot model.xlsx "Tearsheet!A1:S60" out.png [scale]` needs Excel, pywin32 and pypdfium2 (LibreOffice,
+pypdfium2 and Pillow elsewhere, see below). In a read-only session it sets the sheet's print area to the range, fits it to one landscape page, exports
 a PDF to the temporary folder and renders page 1 to `out.png` with pypdfium2 (`scale` 2.0 by default).
 Nothing is saved. Use it on Revenue Build, Drivers & Casing, Variance, Tearsheet and DCF and compare
 with `references/format-spec.md`. `evals/spot_regression/style_diff.py` prints the style differences
@@ -154,12 +159,61 @@ between the reference model and a rebuild.
 importable); `excel` (on Windows the path, or "not found" with the reason; elsewhere "not found",
 because Excel is driven on Windows only); `can_build` (openpyxl), `can_verify_in_excel` (Excel and
 pywin32), `can_snapshot` (that plus pypdfium2); and an `install` line when a package the machine needs
-is missing (openpyxl and xlrd everywhere, pywin32 and pypdfium2 on Windows). It does not check the PDF
+is missing (openpyxl and xlrd everywhere, pywin32 and pypdfium2 on Windows). Elsewhere than on Windows it
+adds `engine`, `can_verify` (openpyxl), `pillow`, `soffice` and, when a picture cannot be made, `install_for_snapshot` (the
+line to run as it stands) with `install_for_snapshot_note`; there `can_snapshot` is LibreOffice, pypdfium2 and Pillow. It does not check the PDF
 writer: `pdf_notes.py` uses only the standard library, so `notes` runs anywhere.
 
-Without Excel the model still builds and the notes are written. Say that recalculation, checks, case
+On Windows without Excel the model still builds and the notes are written. Say that recalculation, checks, case
 values and snapshots were skipped, and that the analyst should open the file in Excel, press F9 if
 needed, and read the check rows. `verify` still runs its static and package checks and reports
 `"recalculated": false` with the reason. If Excel is installed but a session cannot start
 or attach, `verify` reports `"recalculated": false` with the cause, `cases` and `snapshot` raise an
 error with the cause, and the model file is unchanged: say what was skipped and why.
+
+## Without Excel: the skill's own calculator
+
+Elsewhere than on Windows `verify` and `cases` run the same code on `fmb.sheet_session.SheetSession` in
+place of `ExcelSession`. It reads the workbook's formulas with `fmb.calc`, which follows Excel's rules
+(order of operations, blanks and text in sums and comparisons, error values, dates, the what-if table of
+the Variance tab) and was compared with Excel cell by cell.
+
+- **It stops where it does not know.** A function, a name or a piece of syntax it does not have is
+  reported with its cell (`recalc.skipped`, `not_recalculated`), nothing is saved, and `ok` is false.
+  `cases` ends with an `error` object that names them. Rewrite the formula with the functions below.
+- **Functions it knows:** ABS, AND, AVERAGE, AVERAGEIF, AVERAGEIFS, CEILING, CHOOSE, COLUMN, COLUMNS,
+  CONCAT, CONCATENATE, COUNT, COUNTA, COUNTBLANK, COUNTIF, COUNTIFS, DATE, DAY, DAYS, EDATE, EOMONTH,
+  EXACT, EXP, FALSE, FIND, FLOOR, FV, HLOOKUP, IF, IFERROR, IFNA, IFS, INDEX, INT, ISBLANK, ISERR,
+  ISERROR, ISLOGICAL, ISNA, ISNUMBER, ISTEXT, LARGE, LEFT, LEN, LN, LOG, LOG10, LOOKUP, LOWER, MATCH,
+  MAX, MAXIFS, MEDIAN, MID, MIN, MINIFS, MOD, MONTH, MROUND, N, NA, NOT, NPV, OFFSET, OR, PI, PMT, POWER,
+  PRODUCT, PV, QUOTIENT, RANK, RANK.EQ, REPT, RIGHT, ROUND, ROUNDDOWN, ROUNDUP, ROW, ROWS, SEARCH, SIGN,
+  SMALL, SQRT, STDEV, STDEV.P, STDEV.S, STDEVP, SUBSTITUTE, SUM, SUMIF, SUMIFS, SUMPRODUCT, SUMSQ,
+  SWITCH, TEXT, TEXTJOIN, TODAY, TRIM, TRUE, TRUNC, UPPER, VALUE, VAR, VAR.P, VAR.S, VARP, VLOOKUP,
+  WEEKDAY, XLOOKUP, YEAR, YEARFRAC.
+  Write them by these names. CONCAT, DAYS, IFNA, IFS, MAXIFS, MINIFS, RANK.EQ, STDEV.P, STDEV.S, SWITCH,
+  TEXTJOIN, VAR.P, VAR.S and XLOOKUP are kept in a workbook file with the prefix `_xlfn.`, without which Excel
+  shows `#NAME?`; the build adds it (`styles.as_filed`), on Windows as well.
+  A price-feed call (BDP, BDH, BDS, BQL, CIQ, FDS) shows `#NAME?`, as in an Excel without the feed, so the
+  price falls back to the typed one. Named ranges, array formulas and links to other workbooks are not known.
+- **Circular references** are found, and every cell of a loop is named, not one a sheet.
+- **Saving** works on a copy that takes the model's place in one step; a command that fails leaves the
+  model as it was. Each result is written into the value of its cell, a typed figure where it was typed,
+  and nothing else in the file changes. The workbook asks Excel for a full calculation when it is opened.
+- **`snapshot`** draws one sheet as saved (so run it after `verify` or `cases`) with LibreOffice:
+  `apt-get update && apt-get install -y --no-install-recommends libreoffice-calc fonts-liberation`, and
+  `python3 -m pip install --break-system-packages pypdfium2 pillow`. Without them the command says so and exits
+  with code 2. Fonts are LibreOffice's stand-ins for Arial, so judge layout and colour, not letter widths.
+- `FMB_ENGINE=python` runs this calculator on Windows, for the tests.
+
+## In a cloud session
+
+Only when the environment variable `CLAUDE_CODE_REMOTE` is `true`; SKILL.md, "In a cloud session", has
+the order of work. Three things to know when something fails:
+
+- `python` may be missing: use `python3`. A plain `pip install` can be refused ("externally managed
+  environment"); the lines `doctor` prints allow for that. Only package sources are reachable by
+  default, so a download from another site answers 403: ask the analyst for the file instead.
+- The machine pauses when the session goes quiet and is later taken back with its files. Hand over the
+  model, the notes PDF and the JSON files as soon as the second `verify` is `ok`.
+- The author's name cannot be read from Office there: `--set author="..."`, or the workbook is stamped
+  `Analyst`.

@@ -66,7 +66,7 @@ def _put(ws, col: int, row: int, value=None, font: Optional[Font] = None, fmt: O
          fill: Optional[str] = None, align: Optional[Alignment] = _CENTER):
     c = ws.cell(row=row, column=col)
     if value is not None:
-        c.value = value
+        c.value = S.as_filed(value)
     if font is not None:
         c.font = font
     if fmt:

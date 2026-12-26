@@ -5,6 +5,9 @@ line, one proposed driver per revenue line and cost line, the statement drivers,
 weights. `state_from_inputs` does the same from an older inputs workbook, so a model built
 the old way can be carried over.
 
+`answers_from_state` gives the answers the page's Done button would send, for a session whose
+browser cannot reach the page; `with_answers` types into the state what was said in the chat.
+
 `resolve` turns the page's answers into the dict `spec_builder.build_spec` consumes (the
 shape `inputs_workbook.read_inputs` returns), plus the fill rules for the cells left blank.
 What the analyst typed as numbers is taken as typed. What the analyst wrote in words (how a
@@ -711,7 +714,7 @@ def state_from_inputs(inputs: dict, data: dict, today: Optional[str] = None) -> 
         if inputs.get(k):
             decisions[k] = inputs[k]
     setup_keep = {k: su[k] for k in ("price_date", "trading_currency", "fx_rate", "adjusted_block", "incremental_blocks", "sbc_split",
-                                     "model_file", "build_rows", "multiple_step") if su.get(k) not in (None, "")}
+                                     "model_file", "build_rows") if su.get(k) not in (None, "")}
     if str(su.get("adj_sbc_addback") or "").strip().upper().startswith("N"):
         setup_keep["adj_sbc_addback"] = "N"       # a deliberate choice; the default "Y" is left to be read off the reported figures
     if setup_keep:
@@ -837,6 +840,296 @@ def _parts_added_up(tree: List[dict], target) -> List[dict]:
 def _adds_up_words(tree: List[dict], target, parts: List[dict]) -> str:
     label = next((r.get("label") for r in tree if _line_id(r.get("id")) == _line_id(target)), None) or target
     return f"{label} adds up its parts ({', '.join(str(r.get('label') or r['id']) for r in parts)}), so no line would read this driver"
+
+
+# ----------------------------------------------------------------------------- answers without the page
+# Where the page cannot be shown (a cloud session: the browser is on another computer), its answers are written
+# from its state by the same steps its Done button takes (assets/inputs_page.html, done()).
+VARIANCE_ROWS = ["Revenue", "Revenue % yoy", "Gross Profit", "Gross Margin", "Gross Profit % yoy", "EBITDA", "EBITDA Margin",
+                 "EBITDA % yoy", "EBIT", "EBIT Margin", "EBIT % yoy", "EPS", "EPS % yoy"]
+
+
+def page_periods(setup: dict) -> List[str]:
+    """The projected periods the page shows ("3Q26E" ... "FY29E"); none while a quarter in Setup cannot be read."""
+    a, b = (parse_pid(page_pid(setup.get(k)) or "") for k in ("lastReported", "through"))
+    out = []
+    if a and b and a[2] and b[2]:
+        y, q = a[1], a[2]
+        while len(out) < 80:
+            y, q = (y, q + 1) if q < 4 else (y + 1, 1)
+            if (y, q) > (b[1], b[2]):
+                break
+            out.append(f"{q}Q{y % 100:02d}E")
+    return out + [f"FY{y[2:]}E" for y in re.findall(r"\d{4}", str(setup.get("annualYears") or ""))]
+
+
+def _page_cases(state: dict) -> List[str]:
+    return list(THREE if str(state["setup"].get("cases")) == "3" else FIVE)
+
+
+def _guess_unit(name: str, how: str) -> str:
+    t = f"{name} {how}".lower()
+    for pattern, unit in ((r"\bbps\b|basis point", "bps"),
+                          (r"%|growth|y/y|yoy|q/q|qoq|margin|\brate\b|percent|pct|share of|\bmix\b|penetration|churn", "%"),
+                          (r"multiple|\bturns\b", "x"), (r"\$|price|arpu|asp|revenue|refund|dollar|cost per|absolute", "amount")):
+        if re.search(pattern, t):
+            return unit
+    return "number"
+
+
+def _typed(v) -> str:
+    """A cell as the page sends it: a figure without its signs and commas, anything else as it was typed."""
+    n = num(v)
+    return str(v).strip() if n is None else show(n, 12)
+
+
+def _rows(entry: dict, cases: List[str]) -> List[str]:
+    return cases if entry.get("cased", True) else ["Active"]
+
+
+def _cell_keys(state: dict) -> set:
+    """The cells a comment can sit on, by the key the page gives them."""
+    cases, periods = _page_cases(state), page_periods(state["setup"])
+    keys = {f"mult|{c}|{k}" for c in cases for k in ("wt", "t1", "t2")} | {f"dcf|{k}|v" for k in DCF_KEYS} | {f"dcf|exit|{c}" for c in cases}
+    blocks = [(f"drv:{d['id']}", d) for d in state["drivers"]] + [(f"stmt:{i}", state["stmt"][i]) for i in STATEMENT_IDS]
+    for store, entry in blocks:
+        keys |= {f"{store}|{row}|{p}" for row in _rows(entry, cases) + ["Active"] for p in periods}
+        if store.startswith("drv:"):
+            keys.add(f"{store}|title")
+    return keys
+
+
+def answers_from_state(state: dict) -> dict:
+    """The answers the page sends for a state when Done is pressed."""
+    cases, periods, live = _page_cases(state), page_periods(state["setup"]), _cell_keys(state)
+
+    def pick(entry):
+        out: Dict[str, dict] = {}
+        for r in _rows(entry, cases):
+            for p in periods:
+                if entry["vals"].get(f"{r}|{p}") is not None:
+                    out.setdefault(r, {})[p] = _typed(entry["vals"][f"{r}|{p}"])
+        return out
+
+    def comments(block):
+        return [{"on": n.get("label") or "" if n.get("key") in live else "not placed", "text": n["text"].strip(),
+                 "key": n["key"] if n.get("key") in live else None}
+                for n in state.get("notes") or [] if n.get("block") == block and str(n.get("text") or "").strip()]
+
+    def words(rows, *keys):
+        rows = [{k: str(r.get(k) or "").strip() for k in keys} for r in rows or []]
+        return [r for r in rows if any(r.values())]
+
+    drivers = [{"id": d["id"], "ref": d.get("ref") or None,
+                "proposed": None if d.get("name0") is None and d.get("how0") is None else {"name": d.get("name0") or "", "how": d.get("how0") or ""},
+                "name": d["name"].strip(), "section": "Revenue" if d["sec"] == "rev" else "Cost", "how_it_shows_up": d["how"].strip(),
+                "unit": _guess_unit(d["name"], d["how"]), "casing": "active" if d.get("cased", True) else "inactive", "values": pick(d),
+                "instruction": d["instr"].strip(), "comments": comments(f"drv:{d['id']}")} for d in state["drivers"]]
+    statement = []
+    for did, label, _, fmt, _, _ in canon.DEFAULT_DRIVERS:
+        r = state["stmt"][did]
+        statement.append({"id": did, "label": label, "unit": "%" if fmt == "pct_s" else "amount", "casing": "active" if r["cased"] else "inactive",
+                          "values": pick(r), "blanks_pull_from": str(r.get("src") or "").strip() or SRC_CONSENSUS})
+    boxes = {b: {"values": {k: _typed(v) for k, v in state[b]["vals"].items()}, "instruction": str(state[b].get("instr") or "").strip(),
+                 "comments": comments(b)} for b in ("mult", "dcf")}
+    return {"page_version": 1, "setup": dict(state["setup"]), "periods": periods, "cases": cases, "drivers": drivers,
+            "statement_drivers": statement, "statement_comments": comments("stmt"), "multiples": boxes["mult"], "dcf": boxes["dcf"],
+            "side_builds": words(state.get("side"), "tab", "what"),
+            "variance_tab": {"standard_rows": list(VARIANCE_ROWS), "extra_rows": words(state.get("vrows"), "name", "what")},
+            "buyside_screenshot": state["other"].get("shot") or "none", "anything_else": state["other"].get("build") or ""}
+
+
+def page_warnings(state: dict) -> List[str]:
+    """What the page frames in blue the first time Done is pressed, and an author nobody has named. None of it stops the answers."""
+    cases, periods, setup = _page_cases(state), page_periods(state["setup"]), state["setup"]
+    empty = [d for d in state["drivers"] if not str(d.get("instr") or "").strip()
+             and not any(d["vals"].get(f"{r}|{p}") is not None for r in _rows(d, cases) for p in periods)]
+    unnamed = [d["id"] for d in state["drivers"] if not d["name"].strip()]
+    out = []
+    if empty:
+        out.append("no numbers and no instruction, so the blanks pull from consensus and every case is the same: "
+                   + ", ".join(d["name"].strip() or d["id"] for d in empty))
+    if unnamed:
+        out.append("no name: " + ", ".join(unnamed))
+    if not str(setup.get("fallbackPrice") or "").strip():
+        out.append("the fallback price is blank (--set fallbackPrice=...)")
+    if not str(setup.get("author") or "").strip():
+        out.append("the author's name is blank (--set author=...)")
+    return out
+
+
+def _named_driver(state: dict, row: dict) -> Tuple[str, List[dict]]:
+    """(the name or id a row of the chat's answers gives a driver, the page's drivers it fits)."""
+    asked = str(row.get("id") or row.get("name") or "").strip()
+    return asked, [d for d in state["drivers"] if asked and asked.lower() in (str(d["id"]).lower(), str(d.get("ref") or "").lower(), d["name"].strip().lower())]
+
+
+def not_there(state: dict, said: dict) -> List[str]:
+    """The drivers the chat's answers ask to remove that the page does not have: removed by an earlier run, or misspelt."""
+    rows = [r for r in (said.get("drivers") if isinstance(said, dict) else None) or [] if isinstance(r, dict) and r.get("remove")]
+    return [asked for asked, same in (_named_driver(state, r) for r in rows) if asked and not same]
+
+
+def with_answers(state: dict, said: dict) -> Tuple[dict, List[str]]:
+    """The page's state with what the analyst said in the chat typed into it. `said` has the shape of the answers
+    file (references/inputs-page.md, section 3) and holds only what was said. Returns (a new state, what cannot be
+    placed): a name, a case or a period the page does not have, or a figure that is not one, is never passed over.
+    Typed in a second time, the same file changes nothing: a comment the page has is not added again, and a driver
+    to remove that is gone already stays gone (not_there names it)."""
+    import copy
+    st, base = copy.deepcopy(state), empty_state()
+    for part, have in ((base, st), (base["setup"], st["setup"]), (base["stmt"], st.setdefault("stmt", {}))):
+        for k, v in part.items():                                      # a state saved by an older page may lack a box
+            have.setdefault(k, v)
+    wrong: List[str] = []
+
+    def typed(cells, key, v, where):
+        if v in (None, ""):
+            cells.pop(key, None)
+        elif num(v) is None:
+            wrong.append(f"{where}: {v!r} is not a figure")
+        else:
+            cells[key] = _typed(v)
+
+    def known(part, allowed, where):
+        if not isinstance(part, dict):
+            wrong.append(f"{where}: an object is expected")
+            return False
+        wrong.extend(f"{where}: there is no {k!r} (there is {', '.join(allowed)})" for k in part if k not in allowed)
+        return True
+
+    def listed(rows, where):
+        if rows is None or isinstance(rows, list):
+            return rows or []
+        wrong.append(f"{where}: a list is expected")
+        return []
+
+    if not known(said, ("setup", "drivers", "statement_drivers", "multiples", "dcf", "side_builds", "variance_tab", "anything_else"), "the file"):
+        return st, wrong
+    if known(said.get("setup") or {}, st["setup"], "setup"):
+        _apply_overrides(st["setup"], {k: v for k, v in (said.get("setup") or {}).items() if k in st["setup"]})
+    cases, periods = _page_cases(st), page_periods(st["setup"])
+    if not [p for p in periods if "Q" in p]:
+        wrong.append("setup: lastReported and through each need a quarter such as 3Q26, the second later than the first")
+
+    def fill(entry, row, where):
+        """The casing and the grid of a driver."""
+        if row.get("casing") not in (None, "", "active", "inactive"):
+            wrong.append(f"{where}: casing is active or inactive")
+        elif row.get("casing"):
+            entry["cased"] = row["casing"] == "active"
+        rows = {c.lower(): c for c in _rows(entry, cases)}
+        if not entry.get("cased", True):
+            rows["base"] = "Active"                                    # a driver with one line has one row, whatever it is called
+        if not isinstance(row.get("values") or {}, dict):
+            wrong.append(f"{where}: values is an object of cases")
+            return
+        for case, cells in (row.get("values") or {}).items():
+            name = rows.get(str(case).strip().lower())
+            if not name or not isinstance(cells, dict):
+                wrong.append(f"{where}: there is no row {case!r} (there is {', '.join(_rows(entry, cases))})" if not name
+                             else f"{where}, {case}: an object of periods is expected")
+                continue
+            for period, v in cells.items():
+                label = page_label(page_pid(period) or "") if page_pid(period) else None
+                if label not in periods:
+                    wrong.append(f"{where}, {case}: {period!r} is not a projected period of the page")
+                else:
+                    typed(entry["vals"], f"{name}|{label}", v, f"{where}, {case} {label}")
+
+    before = [n for n in st["notes"] if isinstance(n, dict)]           # the comments of earlier runs, each good for one of the same now
+
+    def comment(row, block, where):
+        for c in listed(row.get("comments"), f"{where}, comments"):
+            if not isinstance(c, dict) or not str(c.get("text") or "").strip():
+                wrong.append(f"{where}: a comment needs its text")
+            elif c.get("key") and (c["key"] not in _cell_keys(st) or not str(c["key"]).startswith(block)):
+                wrong.append(f"{where}: no cell has the key {c['key']!r}")
+            else:
+                at = str(c.get("key") or "").split("|")
+                note = {"block": block.split(":")[0] if block.startswith("stmt") else block, "text": str(c["text"]),
+                        "key": c.get("key") or None, "label": str(c.get("on") or ", ".join(at[1:]))}
+                there = next((n for n in before if all(n.get(k) == note[k] for k in ("block", "text", "key") + (() if note["key"] else ("label",)))), None)
+                if there:
+                    before.remove(there)
+                    continue
+                st["seq"] += 1
+                st["notes"].append({"id": f"n{st['seq']}", **note})
+
+    for row in listed(said.get("drivers"), "drivers"):
+        if not known(row, ("id", "name", "section", "how_it_shows_up", "casing", "values", "instruction", "comments", "remove"), "drivers"):
+            continue
+        asked, same = _named_driver(st, row)
+        where = f"driver {asked or '(no name)'}"
+        if len(same) > 1:
+            wrong.append(f"{where}: the page has more than one of that name; give its id")
+            continue
+        if not same:
+            if row.get("remove") and asked:
+                continue                                               # removed by an earlier run of the same file
+            sec = {"revenue": "rev", "cost": "cost"}.get(str(row.get("section") or "").strip().lower())
+            if not sec or row.get("id") or not asked:
+                wrong.append(f"{where}: the page has no such driver (it has " + ", ".join(f"{d['id']} {d['name']}" for d in st["drivers"])
+                             + '). A new one needs its name, its "section" (Revenue or Cost) and "how_it_shows_up", and no id')
+                continue
+            st["seq"] += 1
+            same = [{"id": f"d{st['seq']}", "sec": sec, "name": asked, "how": "", "cased": True, "vals": {}, "instr": ""}]
+            st["drivers"] += same
+        entry = same[0]
+        if row.get("remove"):
+            st["drivers"].remove(entry)
+            continue
+        for key, box in (("name", "name"), ("how_it_shows_up", "how"), ("instruction", "instr")):
+            if row.get(key) is not None and (key != "name" or row.get("id")):        # found by its name, it keeps the name as the page has it
+                entry[box] = str(row[key])
+        fill(entry, row, where)
+        comment(row, f"drv:{entry['id']}", where)
+    labels = {x[1].lower(): x[0] for x in canon.DEFAULT_DRIVERS}
+    for row in listed(said.get("statement_drivers"), "statement_drivers"):
+        if not known(row, ("id", "label", "casing", "values", "blanks_pull_from", "comments"), "statement_drivers"):
+            continue
+        asked = str(row.get("id") or row.get("label") or "").strip()
+        did = asked if asked in STATEMENT_IDS else labels.get(asked.lower())
+        if not did:
+            wrong.append(f"statement driver {asked or '(no id)'}: there is none of that name (there is {', '.join(STATEMENT_IDS)})")
+            continue
+        if row.get("blanks_pull_from") is not None:
+            st["stmt"][did]["src"] = str(row["blanks_pull_from"])
+        fill(st["stmt"][did], row, f"statement driver {did}")
+        comment(row, f"stmt:{did}", f"statement driver {did}")
+    for part, box in (("multiples", "mult"), ("dcf", "dcf")):
+        row = said.get(part) or {}
+        if not known(row, ("values", "instruction", "comments"), part) or not isinstance(row.get("values") or {}, dict):
+            continue
+        for key, v in (row.get("values") or {}).items():
+            if f"{box}|{key}" not in _cell_keys(st):
+                wrong.append(f"{part}: there is no cell {key!r} (they are written "
+                             + ("Bear|wt, Bear|t1, Bear|t2)" if box == "mult" else "tax_rate|v, exit|Base)"))
+            elif key == "valuation_date|v":
+                st[box]["vals"][key] = str(v)
+            else:
+                typed(st[box]["vals"], key, v, f"{part}, {key}")
+        if row.get("instruction") is not None:
+            st[box]["instr"] = str(row["instruction"])
+        comment(row, box, part)
+    extra = said.get("variance_tab") or {}
+    rows = listed(extra.get("extra_rows"), "variance_tab, extra_rows") if known(extra, ("extra_rows",), "variance_tab") else []
+    for rows, where, keys, box in ((listed(said.get("side_builds"), "side_builds"), "side_builds", ("tab", "what"), "side"),
+                                   (rows, "variance_tab, extra_rows", ("name", "what"), "vrows")):
+        for row in rows:
+            if known(row, keys, where):
+                if not str(row.get(keys[0]) or "").strip():            # two rows without one would be taken for the same row
+                    wrong.append(f"{where}: a row needs its {keys[0]!r}")
+                    continue
+                at = next((r for r in st[box] if r[keys[0]].strip().lower() == str(row.get(keys[0]) or "").strip().lower()), None)
+                if at is None:
+                    st["seq"] += 1
+                    at = {"id": f"{box[0]}{st['seq']}", keys[0]: "", keys[1]: ""}
+                    st[box].append(at)
+                at.update({k: str(row[k]) for k in keys if row.get(k) is not None})
+    if said.get("anything_else") is not None:
+        st["other"]["build"] = str(said["anything_else"])
+    return st, wrong
 
 
 # ----------------------------------------------------------------------------- reading the words
@@ -1523,7 +1816,7 @@ def resolve(answers: dict, data: dict, decisions: Optional[dict] = None, today: 
                       "needs": "multiples or weights in the decisions if it changes them, or list the id under settled"})
     ts = {"blocks": blocks, "multiples": mults, "multiple_notes": mnotes, "weights": weights,
           "current_multiple_period": (dec.get("tearsheet") or {}).get("current_multiple_period") or (f"FY{year + 1}" if year else None),
-          "valuation_multiple": setup.get("valuation_multiple"), "position": setup.get("position"), "multiple_step": setup.get("multiple_step")}
+          "valuation_multiple": setup.get("valuation_multiple"), "position": setup.get("position")}
     ts.update({k: v for k, v in (dec.get("tearsheet") or {}).items() if k != "current_multiple_period"})
 
     # ---- DCF

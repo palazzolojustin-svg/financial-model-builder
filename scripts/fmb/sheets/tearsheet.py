@@ -1,13 +1,6 @@
 """Tearsheet: per-case price targets for one or more target blocks, a weighted
-blended price target per block, risk/reward, the current price and bridge, the
-multiples grid, and (to the right of the blended blocks) one Tactical R/R table
-per target block.
-
-A Tactical R/R table steps the valuation multiple up and down from the selected
-case's own multiple (the boxed centre row) and prices every step off the selected
-case's metric. % Up and % Down weigh the case price targets against each row's
-price by the case weights; R/R is their ratio; % Move is the row's price against
-today's price.
+blended price target per block, risk/reward (Long or Short, from the Position
+cell), the current price and bridge, and the multiples grid.
 
 The valuation bridge follows the multiple: "ev" (EV/EBITDA, EV/EBIT, EV/Sales) adds
 cash and takes off debt before dividing by the share count, "per_share" (P/E) is
@@ -19,13 +12,12 @@ import datetime as dt
 import math
 from typing import Dict, List, Optional
 
-from openpyxl.formatting.rule import ColorScaleRule
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from .. import styles as S
-from ..engine import DCF, DRIVERS, IS, TEARSHEET, ModelContext
+from ..engine import DCF, IS, TEARSHEET, ModelContext
 
 CASE_BLOCK_ORDER = ["Base", "Bull", "Bear", "Blowout", "Disaster"]
 CASE_RANK = ["Blowout", "Bull", "Base", "Bear", "Disaster"]  # best to worst
@@ -35,10 +27,7 @@ def _ordered(cases: List[str], order: List[str]) -> List[str]:
     return [c for c in order if c in cases] + [c for c in cases if c not in order]
 
 
-T_UP, T_DOWN = 14, 15                    # Tactical R/R rows above and below the selected case's own multiple
-T_NAVY = "FF001F5F"
-T_COL0, T_GAP = 20, 7                    # first table starts in column T; the next one seven columns on
-MULT_SHORT = {"ev": "EV/EBITDA", "per_share": "P/E", "equity": "P/FCF"}
+BRIDGES = ("ev", "per_share", "equity")
 
 
 def px_of(bridge: str, metric: str, mult: str, cash: str, debt: str, shares: str, fx: str) -> str:
@@ -79,9 +68,8 @@ def build_tearsheet(ctx: ModelContext, cfg: dict):
     metric_sheet = cfg.get("metric_sheet") or IS
     mult_label = cfg.get("multiple_label", "NTM Multiple")
     bridge = (cfg.get("bridge") or "ev").lower()
-    if bridge not in MULT_SHORT:
+    if bridge not in BRIDGES:
         bridge = "ev"
-    mult_short = cfg.get("multiple_short") or MULT_SHORT[bridge]
     metric_fmt = cfg.get("metric_fmt") or ("0.00" if bridge == "per_share" else "#,##0.0")
     tc = ctx.trading_ccy
     rc = ctx.reporting_ccy
@@ -164,7 +152,7 @@ def build_tearsheet(ctx: ModelContext, cfg: dict):
     bridge_cash, bridge_debt = f"$E${r_cash}", f"$E${r_debt}"
     shares_ref = f"DCF!{dcf.get('shares', '$D$67')}".replace("DCF!D", "DCF!$D$")
     fx_ref = f"$E${r_eq + 1}"
-    # inputs of the Tactical R/R tables
+    # the side of the trade: the R/R lines of the blended blocks read it
     r += 1
     S.style_cell(ws[f"C{r}"], "Position", color=S.BLACK)
     position = "Short" if str(cfg.get("position") or "Long").strip().lower().startswith("s") else "Long"
@@ -175,12 +163,6 @@ def build_tearsheet(ctx: ModelContext, cfg: dict):
     ws.add_data_validation(pos_dv)
     pos_dv.add(f"E{r}")
     pos_cell = f"$E${r}"
-    r += 1
-    S.style_cell(ws[f"C{r}"], "Multiple Step (x)", color=S.BLACK)
-    S.style_cell(ws[f"E{r}"], float(cfg.get("multiple_step") or 0.1), fmt='0.0#"x"', color=S.BLUE, fill_rgb=S.LIGHT_YELLOW)
-    ws[f"E{r}"].border = S.border(True, True, True, True)
-    step_cell = f"$E${r}"
-    tactical: Dict[str, dict] = {}
 
     # ---- per-block case columns (C/E and H/J) and blended blocks (M..R) ----------------------
     block_cols = [("C", "D", "E", "F"), ("H", "I", "J", "K")]
@@ -281,12 +263,6 @@ def build_tearsheet(ctx: ModelContext, cfg: dict):
         short_rr = f"AVERAGE({up_cells[-n_up]}:{up_cells[-1]})/{up_cells[0]}*-1"
         S.style_cell(ws[f"Q{rr}"], f'=IF({pos_cell}="Short",{short_rr},{long_rr})', fmt="mult", bold=True, color=S.BLACK)
         blended_rows.append(rr)
-        # Tactical R/R table to the right, reading this blended block
-        rng = lambda col: f"${col}${first}:${col}${last}"
-        tactical[label] = _tactical(ws, T_COL0 + j * T_GAP, 3, label, mult_short, f"'{DRIVERS}'!$B$5",
-                                    rng("M"), rng("N"), rng("O"), rng("P"), rng("Q"),
-                                    lambda mult, metric: px_of(bridge, metric, mult, bridge_cash, bridge_debt, shares_ref, fx_ref),
-                                    cur, pos_cell, step_cell, px_fmt)
     if len(blended_rows) == 2:
         rr = blended_rows[1] + 2
         S.style_cell(ws[f"M{rr}"], "Blended R/R", bold=True, italic=True, color=S.BLACK)
@@ -294,8 +270,7 @@ def build_tearsheet(ctx: ModelContext, cfg: dict):
         for col in "MNOPQR":   # boxed, as in the reference
             ws[f"{col}{rr}"].border = S.border(top=True, bottom=True, left=(col == "M"), right=(col == "R"))
     ctx.tearsheet_cells = {"metric_cells": metric_cells, "px_cells": px_cells, "price": f"D{r0}", "multiples": mult_cells,
-                           "position": pos_cell.replace("$", ""), "multiple_step": step_cell.replace("$", ""), "tactical": tactical,
-                           "bridge": bridge, "metric_sheet": metric_sheet}
+                           "position": pos_cell.replace("$", ""), "bridge": bridge, "metric_sheet": metric_sheet}
     return ws
 
 
@@ -312,70 +287,3 @@ def _short(pid: Optional[str]) -> str:
     if s.isdigit():
         return f"FY{s[-2:]}E"
     return pid
-
-
-def _tactical(ws, c0: int, top: int, label: str, mult_short: str, sel: str, names: str, wts: str, mults: str, metric: str,
-              pxs: str, price_of, cur: str, pos: str, step: str, px_fmt: str) -> dict:
-    """One Tactical R/R table: six columns from c0, title at `top`. Returns its cell map.
-
-    names / wts / mults / metric / pxs are the blended block's columns (case names, weights, multiples,
-    metric and price targets); `sel` is the main case selector; price_of(mult, metric) gives a price.
-    """
-    cols = [get_column_letter(c0 + i) for i in range(6)]
-    P, U, D, R, M, X = cols
-    thin = Side(style="thin", color=S.BLACK)
-    right = Alignment(horizontal="right", vertical="center")
-    center = Alignment(horizontal="center", vertical="center")
-
-    def put(ref: str, value, fmt: Optional[str] = None, bold: bool = False):
-        c = ws[ref]
-        c.value = value
-        c.font = S.font(S.BLACK, bold)
-        if fmt:
-            c.number_format = fmt
-        c.alignment = right
-        return c
-
-    pick = lambda rng: f"INDEX({rng},MATCH({sel},{names},0))"       # the selected case's own number
-    ws.merge_cells(f"{P}{top}:{X}{top}")
-    t = ws[f"{P}{top}"]
-    t.value = f'="Tactical R/R - {label} - "&{sel}&" Case"'
-    t.font = S.font(S.WHITE, True)
-    t.fill = PatternFill("solid", fgColor=T_NAVY)
-    t.alignment = center
-    for col, h in zip(cols, ("Price", "% Up", "% Down", "R/R", "% Move", mult_short)):
-        c = ws[f"{col}{top + 1}"]
-        c.value = h
-        c.font = Font(name=S.FONT_NAME, size=S.FONT_SIZE, bold=True, color=S.BLACK, underline="singleAccounting")
-        c.alignment = center
-    first = top + 2
-    mid = first + T_UP
-    last = mid + T_DOWN
-    money = px_fmt + "_)"
-    for r in range(first, last + 1):
-        if r == mid:
-            mult = "=" + pick(mults)                        # anchor: the selected case's multiple
-        elif r < mid:
-            mult = f"={X}{r + 1}+{step}"
-        else:
-            mult = f"={X}{r - 1}-{step}"
-        ret = f"({pxs}/{P}{r}-1)"                           # each case's price target against this row's price
-        b = r == mid
-        put(f"{P}{r}", "=" + price_of(f"{X}{r}", pick(metric)), money, b)
-        put(f"{U}{r}", f"=SUMPRODUCT({wts},{ret}*({ret}>0))", "0.0%_)", b)
-        put(f"{D}{r}", f"=SUMPRODUCT({wts},{ret}*({ret}<0))", "0.0%_);(0.0%)", b)
-        put(f"{R}{r}", f'=IFERROR(IF({pos}="Short",-{D}{r}/{U}{r},-{U}{r}/{D}{r}),"NM")', '0.0"x"_)', b)
-        put(f"{M}{r}", f"={P}{r}/{cur}-1", '0.0%_);(0.0%);"-%"_)', b)
-        put(f"{X}{r}", mult, '0.0"x"_)', b)
-    ws.conditional_formatting.add(
-        f"{R}{first}:{R}{last}",
-        ColorScaleRule(start_type="min", start_color="F8696B", mid_type="percentile", mid_value=50,
-                       mid_color="FFFFFF", end_type="max", end_color="63BE7B"))
-    # the only box is the one round the selected case's own multiple
-    for i, col in enumerate(cols):
-        ws[f"{col}{mid}"].border = Border(left=thin if i == 0 else None, right=thin if i == 5 else None, top=thin, bottom=thin)
-    ws.row_dimensions[top + 1].height = 19
-    for col in cols:
-        ws.column_dimensions[col].width = 11.5
-    ws.column_dimensions[get_column_letter(c0 + 6)].width = 4.0
-    return {"top": top, "first": first, "mid": mid, "last": last, "cols": cols}

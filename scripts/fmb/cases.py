@@ -7,6 +7,7 @@ Casing through Excel, recalculates, reads the metric for every target block, typ
 the values into the Tearsheet metric cells (blue, as inputs), restores the active
 case and saves. Everything happens inside Excel, so the workbook keeps exactly what
 Excel wrote (the Variance tab's table, validations, conditional formats, groups).
+Where there is no Excel, the calculator of sheet_session.py does the same.
 Needs the model map written next to the model at build time.
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ EXCEL_ERRORS = {-2146826288: "#NULL!", -2146826281: "#DIV/0!", -2146826273: "#VA
 
 
 def snapshot_cases(model_path: str, spec_path: str, map_path: str | None = None) -> Dict[str, Dict[str, float]]:
-    from .excel import ExcelSession
+    from .sheet_session import open_session, uses_excel
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
     map_path = map_path or str(Path(model_path).with_suffix(".map.json"))
     mp = json.loads(Path(map_path).read_text(encoding="utf-8"))
@@ -42,7 +43,7 @@ def snapshot_cases(model_path: str, spec_path: str, map_path: str | None = None)
             not_filled[b["label"]] = f"the line {ts_cfg['metric_line']!r} is not on {metric_sheet}"
         elif not cols.get(b.get("metric_period")):
             not_filled[b["label"]] = f"the model has no column for {b.get('metric_period')}"
-    with ExcelSession(model_path) as xl:
+    with open_session(model_path) as xl:
         drv = xl.wb.Worksheets("Drivers & Casing")
         src = xl.wb.Worksheets(metric_sheet)
         ts = xl.wb.Worksheets("Tearsheet")
@@ -78,6 +79,16 @@ def snapshot_cases(model_path: str, spec_path: str, map_path: str | None = None)
         xl.app.CalculateFullRebuild()
         xl.save()
         drv = src = ts = None
+    same = [b["label"] for b in blocks if _one_figure([values[c].get(b["label"]) for c in cases])]
     if not_filled:
         values["not_filled"] = not_filled
+    if same and not uses_excel():
+        # with the page the analyst saw their grids empty; in a chat nobody did, so it is said here
+        values["cases_equal"] = (f"every case comes to the same figure for {', '.join(same)}: no case was given figures or words of its own that "
+                                 "reach it, so the cases say nothing yet. Tell the analyst before handing the model over")
     return values
+
+
+def _one_figure(figures: list) -> bool:
+    """Whether several cases come to one and the same figure."""
+    return len(figures) > 1 and all(isinstance(v, (int, float)) for v in figures) and max(figures) - min(figures) <= 1e-9 * max(map(abs, figures))

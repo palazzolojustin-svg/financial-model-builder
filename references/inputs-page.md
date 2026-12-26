@@ -33,6 +33,31 @@ Whatever was typed is saved about a second after each change to `T_model_inputs.
 
 `--set key=value` pre-fills Setup boxes: `ticker, currency, units, lastReported, through, annualYears, cases` (3 or 5), `target1, target2, metric` (EV/EBITDA, EV/EBIT, EV/Sales, P/E, P/FCF), `position` (Long or Short), `company, exchange, priceFeed, priceSource, fallbackPrice, historyStarts, annualHistory, fyEnd, author, comments, coverTab`.
 
+### Without the page
+
+Where the analyst's browser cannot reach the page (a cloud session), the same command writes the answers itself and ends at once:
+
+```
+fmb inputs W/T_data.json --out W/T_model_inputs.json --answers-only [--figures W/said.json] [--set key=value ...]
+```
+It starts from the page's proposals, or from `T_model_inputs.page.json` when that is there, types in what `said.json` holds, and writes both files the way Done does. Run again, it goes on from what was given before, and the same file given again changes nothing: a comment that is there is not entered twice (one reworded is a new comment, beside the old), and a driver to remove that is not on the page is passed over and named under `already_removed`, so look there for a misspelt one. `--restart` starts from the data again. `--figures` without `--answers-only`, an option this route does not have, or a word that belongs to none stops the command with nothing written, and in a cloud session so does `inputs` without `--answers-only` or `--export`. It prints `{"status": "answers written", "answers", "page_state", "left_open", "next"}`; `left_open` is what the page would have framed in blue before a first Done, and an author's name nobody gave. Go on with `resolve`.
+
+`said.json` has the shape of the answers file (section 3) and holds only what was said:
+
+```
+{"setup": {"cases": "3", "fallbackPrice": "131.50"},
+ "drivers": [{"name": "Product Growth y/y", "casing": "active", "values": {"Base": {"4Q26": 5.2, "FY29": 6}, "Bear": {"4Q26": 2}},
+              "instruction": "hold flat at the last value", "comments": [{"text": "...", "key": "drv:d1|Base|4Q26E"}]},
+             {"name": "Refunds", "section": "Cost", "how_it_shows_up": "% of revenue driver for refunds", "values": {...}},
+             {"id": "d5", "remove": true}],
+ "statement_drivers": [{"id": "tax_rate", "values": {"Active": {"4Q26": 21}}, "blanks_pull_from": "Recent history"}],
+ "multiples": {"values": {"Bear|t1": 15, "Base|wt": 50}, "instruction": "..."}, "dcf": {"values": {"rfr|v": 4.2, "exit|Base": 14}},
+ "side_builds": [{"tab", "what"}], "variance_tab": {"extra_rows": [{"name", "what"}]}, "anything_else": "..."}
+```
+A driver is found by its page id, its proposed id or its name; one the page does not have is added when it comes with a `section`. Figures are in the page's units (5.2 is 5.2%), an empty value clears a cell. A name, a case, a period or a cell the page does not have, or a figure that is not one, stops the command (exit code 2, `not_placed` lists them) with nothing written. Numbers in a picture the analyst attached go in through the decisions, as for a pasted picture.
+
+`--export page.html` writes the page as one file instead: the analyst opens it in their own browser, where it reaches no server, and Done saves `T_model_inputs.page.json`. Put that file beside the answers' place and run `--answers-only`.
+
 ## 2. What the page holds
 
 - **Setup**: ticker, currency, units, last reported quarter, quarterly estimates through, annual-only years, case set, two price targets, valuation metric, position. Under More Setup: company, exchange, price feed and source, fallback price, where history starts, annual history years, fiscal year end, author name, comments policy, cover tab name. Pre-filled from the data where it has them (the author from the Office user name on Windows); company, exchange and fallback price start empty.
@@ -121,7 +146,7 @@ An item listed under `settled` keeps its record in the build notes, so write it 
 
 `T_model_inputs.decisions.json` is one JSON object. Everything is optional. Figures are in **model units**: a percentage as a fraction (0.052), basis points as a number (50), amounts in the model's units and the statements' signs (capex and buybacks negative). Periods are written `3Q26` and `FY2029`; the page's `3Q26E` and `FY29E` (and `Q3 26`, `2026Q3`, `2029`) are read as the same periods wherever a period keys a figure: `values`, `driver_links`, fill-rule `values` and `through`, `variance_tab.extra_rows[].street`, `data_fixes`, `kpi_history`, the `from` and `values` of a side build's period table, and the quarters under `setup`. A cell the analyst typed always wins over `values`; only `driver_links` replaces a typed cell.
 
-**`setup`**: any setup key of the model, overriding the page. The ones that come up: `current_price` and `price_date`; `adj_sbc_addback` (`"Y"` / `"N"`, when the build's own reading of the company's non-GAAP convention is wrong); `build_rows` (`"full"` puts the variance and delta rows back on the build sheets); `last_actual_quarter`, `last_quarterly_estimate`, `first_hist_quarter`, `annual_only_years`, `annual_hist_years`; `fiscal_year_end_month` (a number from 1 to 12, or the month's name); `valuation_multiple`, `position`, `multiple_step`; `author`; `price_source`, `ticker_code`. `annual_only_years` run on from the last quarterly year without a gap: `"2030"` after quarters through 2028 gives FY2029 and FY2030, and the build notes say a year was added. `ticker` and `company_name` go here when neither the page nor the data names the company (`spec` stops and asks for them).
+**`setup`**: any setup key of the model, overriding the page. The ones that come up: `current_price` and `price_date`; `adj_sbc_addback` (`"Y"` / `"N"`, when the build's own reading of the company's non-GAAP convention is wrong); `build_rows` (`"full"` puts the variance and delta rows back on the build sheets); `last_actual_quarter`, `last_quarterly_estimate`, `first_hist_quarter`, `annual_only_years`, `annual_hist_years`; `fiscal_year_end_month` (a number from 1 to 12, or the month's name); `valuation_multiple`, `position`; `author`; `price_source`, `ticker_code`. `annual_only_years` run on from the last quarterly year without a gap: `"2030"` after quarters through 2028 gives FY2029 and FY2030, and the build notes say a year was added. `ticker` and `company_name` go here when neither the page nor the data names the company (`spec` stops and asks for them).
 
 **`drivers`**: `{"<page id, name or model id>": {...}}`, how one driver of the page is represented (a key is tried as a page id or a name first, then as a model id). A key that names no driver on the page, a statement driver's id included, is `dec:names`, and so is a second key for a driver that already has one.
 

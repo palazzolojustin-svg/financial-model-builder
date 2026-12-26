@@ -4,8 +4,12 @@ openpyxl>=3.1
 # Reading .xls exports (the CapIQ "Financials" workbook)
 xlrd>=2.0
 
-# Verification, snapshots and per-case values: Windows with Excel installed
+# Verification and per-case values with Excel, on Windows. Elsewhere the skill's own calculator does both and needs nothing more
 pywin32>=306; sys_platform == "win32"
-pypdfium2>=4; sys_platform == "win32"
+
+# Pictures of a page (snapshot): with Excel on Windows, with LibreOffice elsewhere.
+# pypdfium2 reads the page and Pillow writes the picture; pypdfium2 does not bring Pillow with it
+pypdfium2>=4
+pillow>=9
 
 # Parsing Bloomberg printouts saved as PDF text is done from Markdown; no PDF library needed

@@ -26,7 +26,7 @@ def run(args, cwd, block=(), first=""):
             f"{first}\n"
             f"sys.argv = {[str(CLI)] + [str(a) for a in args]!r}\n"
             f"runpy.run_path({str(CLI)!r}, run_name='__main__')\n")
-    return subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
 
 
 def test_doctor_runs_before_any_package_is_installed():
@@ -35,8 +35,36 @@ def test_doctor_runs_before_any_package_is_installed():
     assert res.returncode == 0, res.stderr[-800:]
     rep = json.loads(res.stdout)
     assert rep["openpyxl"] is False and rep["xlrd"] is False and rep["can_build"] is False and rep["can_verify_in_excel"] is False
-    assert rep["install"].startswith("python -m pip install --user openpyxl xlrd"), rep["install"]
+    if sys.platform.startswith("win"):
+        assert rep["install"].startswith("python -m pip install --user openpyxl xlrd"), rep["install"]
+    else:
+        assert rep["install"].endswith("python3 -m pip install --break-system-packages openpyxl xlrd"), rep["install"]
     assert Path(rep["skill"]) == SKILL                                           # where the skill sits, for the commands that follow
+
+
+def test_doctor_on_a_computer_that_is_not_a_windows_one():
+    """The report of a Linux machine, made here by saying the platform is one."""
+    linux = "import json, os, pathlib, platform, shutil, tempfile, traceback, importlib.util; platform.platform(); sys.platform = 'linux'"
+    with tempfile.TemporaryDirectory() as tmp:
+        bare = json.loads(run(["doctor"], tmp, block=("openpyxl", "xlrd", "win32com", "pypdfium2"), first=linux).stdout)
+        rep = json.loads(run(["doctor"], tmp, block=("win32com",), first=linux + "; shutil.which = lambda *a, **k: None").stdout)
+        has = lambda *there: ("; spec = importlib.util.find_spec; importlib.util.find_spec = lambda n, *a: (object() if n in " + repr(there)
+                              + " else None) if n in ('PIL', 'pypdfium2') else spec(n, *a)")
+        office = "; shutil.which = lambda *a, **k: '/usr/bin/soffice'"
+        no_pillow = json.loads(run(["doctor"], tmp, block=("win32com",), first=linux + office + has("pypdfium2")).stdout)
+        neither = json.loads(run(["doctor"], tmp, block=("win32com",), first=linux + office + has()).stdout)
+        ready = json.loads(run(["doctor"], tmp, block=("win32com",), first=linux + office + has("pypdfium2", "PIL")).stdout)
+    assert bare["can_build"] is False and bare["can_verify"] is False and "none until openpyxl" in bare["engine"]
+    assert bare["install"].endswith("python3 -m pip install --break-system-packages openpyxl xlrd"), bare
+    assert rep["can_build"] is True and rep["can_verify"] is True and rep["can_verify_in_excel"] is False and "own calculator" in rep["engine"], rep
+    assert "install" not in rep and rep["can_snapshot"] is False and "Windows only" in rep["excel"]
+    assert rep["install_for_snapshot"].startswith("apt-get update && apt-get install -y --no-install-recommends libreoffice-calc"), rep
+    # pypdfium2 does not bring Pillow, so a picture waits for it by name; the line is one a shell takes as it stands
+    pip = "python3 -m pip install --break-system-packages "
+    assert no_pillow["can_snapshot"] is False and no_pillow["pillow"] is False and no_pillow["install_for_snapshot"] == pip + "pillow", no_pillow
+    assert neither["install_for_snapshot"] == pip + "pypdfium2 pillow" and "only for snapshot" in neither["install_for_snapshot_note"], neither
+    assert not any("(" in r["install_for_snapshot"] for r in (bare, rep, no_pillow, neither))
+    assert ready["can_snapshot"] is True and "install_for_snapshot" not in ready and "install_for_snapshot_note" not in ready, ready
 
 
 def test_the_starting_state_without_the_page():

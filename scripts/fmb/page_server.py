@@ -160,6 +160,20 @@ class _Session:
         answers["buyside_screenshot"] = name
 
 
+def write_answers(state: dict, answers: dict, out_path: Any) -> None:
+    """Both files as Done writes them, for answers given without the page."""
+    _Session(state, Path(out_path), "").save_done(state, answers)
+
+
+def offline_page(state: dict, state_name: str) -> str:
+    """The page as one file for a browser this session cannot reach. It asks nothing of any server (its policy lets it
+    connect nowhere), and Done saves its state under state_name, the file `inputs --answers-only` goes on from."""
+    html = PAGE_FILE.read_text(encoding="utf-8")
+    policy = '<meta http-equiv="Content-Security-Policy" content="%s">' % CSP.replace("connect-src 'self'", "connect-src 'none'")
+    html = html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n' + policy, 1)
+    return html.replace(PLACEHOLDER, _inline_json({"state": state, "offline": state_name}), 1)
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "fmb-page"
 

@@ -345,6 +345,31 @@ def test_an_empty_typed_cell_of_a_side_build_is_an_input_cell():
         assert V.static_checks(str(path))["issues"] == []
 
 
+def test_the_tearsheet_ends_at_the_blended_tables():
+    """Nothing stands to the right of the blended price targets, the R/R lines still read the Position
+    cell, and a multiple step saved with an older model's answers or decisions is passed over."""
+    from openpyxl import load_workbook
+    data = C.company()
+    for cases, side in (("5", "Long"), ("3", "Short")):
+        ans = C.answers(data)
+        ans["setup"].update({"cases": cases, "position": side, "multiple_step": "0.25"})
+        spec, model_data = C.spec_of(ans, data, {"setup": {"multiple_step": 0.25}, "tearsheet": {"multiple_step": 0.25}})
+        assert "multiple_step" not in spec["tearsheet"], spec["tearsheet"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = C.workbook(spec, model_data, tmp)
+            ws = load_workbook(path)["Tearsheet"]
+            cells = {c.coordinate: c.value for row in ws.iter_rows() for c in row if c.value is not None}
+            assert ws.max_column <= 19, ws.dimensions                                                  # column S closes the sheet
+            assert not [v for v in cells.values() if "tactical" in str(v).lower() or "multiple step" in str(v).lower()]
+            assert len(ws.conditional_formatting) == 0 and ws.row_dimensions[4].height == 17.25
+            pos = next(k for k, v in cells.items() if v == "Position").replace("C", "E")
+            assert cells[pos] == side and any(pos in str(dv.sqref) for dv in ws.data_validations.dataValidation)
+            ratios = [cells["Q" + k[1:]] for k, v in cells.items() if v == "R/R"]
+            assert len(ratios) == 2 and all(f'=IF($E${pos[1:]}="Short",' in f for f in ratios), ratios
+            assert "Blended R/R" in cells.values()
+            assert V.static_checks(str(path))["issues"] == []
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

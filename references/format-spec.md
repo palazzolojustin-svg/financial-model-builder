@@ -1,6 +1,6 @@
 # Format specification: the reference model, tab by tab
 
-The scripts reproduce the analyst's Spotify model. This file says what a built workbook must look like, where each rule lives in the code (`fmb/styles.py`, `fmb/engine.py`, `fmb/sheets/*.py`, `fmb/build_model.py`) and how it compares with the template file cell by cell. Use it to read a `snapshot` PNG, to decide whether a difference is a defect, and to explain a formatting choice to the analyst. Never restyle cells by hand after a build: every style comes from `styles.style_cell` (the Variance and Tactical R/R styles from their own sheet modules), and a hand edit breaks the colour audit in `verify`. `fmb <command>` stands for `python "<SKILL>/scripts/fmb_cli.py" <command>`, where `<SKILL>` is the skill folder (`fmb doctor` prints it as `skill`).
+The scripts reproduce the analyst's Spotify model. This file says what a built workbook must look like, where each rule lives in the code (`fmb/styles.py`, `fmb/engine.py`, `fmb/sheets/*.py`, `fmb/build_model.py`) and how it compares with the template file cell by cell. Use it to read a `snapshot` PNG, to decide whether a difference is a defect, and to explain a formatting choice to the analyst. Never restyle cells by hand after a build: every style comes from `styles.style_cell` (the Variance styles from their own sheet module), and a hand edit breaks the colour audit in `verify`. `fmb <command>` stands for `python "<SKILL>/scripts/fmb_cli.py" <command>`, where `<SKILL>` is the skill folder (`fmb doctor` prints it as `skill`).
 
 Contents
 1. Workbook-wide rules (tab order, properties, fonts, colour constants)
@@ -33,13 +33,13 @@ Fonts: Arial 11 everywhere (`FONT_NAME`, `FONT_SIZE`) except the Variance tab, w
 | `WHITE` | FFFFFF | section text, hidden helper date C8 |
 | `NAVY` | 003765 | section header rows |
 | `YELLOW` | FFFF00 | delta-to-consensus/guidance/buyside rows (`build_rows = "full"` only) |
-| `LIGHT_YELLOW` | FFFFCC | key input cells (multiples, position, multiple step, single-value drivers, plug lines, the DCF exit-multiple cells, the current multiple at E49) |
+| `LIGHT_YELLOW` | FFFFCC | key input cells (multiples, position, single-value drivers, plug lines, the DCF exit-multiple cells, the current multiple at E49) |
 | `GREY_BAND` | E8E8E8 | estimate-period header cells, sub-section bands, DCF estimate FY labels (template theme `lt2`) |
 | `GREY_FY` | F2F2F2 | statement FY columns, Drivers FY header cells (template white at -5% tint) |
 | `GREY_PT` | D9D9D9 | Tearsheet `Px Tgt` rows (C to E of each case block) and the blended price-target row (M to Q) |
 | `GREEN_TS` | 19B350 | Tearsheet block headers, cover tab colour |
 
-The Variance tab and the Tactical R/R tables carry a few colours of their own, listed in sections 8 and 8a.
+The Variance tab carries a few colours of its own, listed in section 8a.
 
 ## 2. Period sheets: columns, header block, freeze panes and zoom
 
@@ -139,7 +139,7 @@ Delta block (`delta_block`; written only with `build_rows = "full"`): for each i
 | `px_acct` | `_([$$-409]* #,##0.00_);_([$$-409]* \(#,##0.00\);_([$$-409]* "-"??_);_(@_)` | Tearsheet live price cell D39 |
 | `weight`, `date`, `int`, `general` | `0%`, `mm-dd-yy`, `0`, `General` | weights, dates, weeks |
 
-Sub-rows take the `SUB_DEFS` format, else the parent's `fmt`, else `amount`; this is why `$ yoy` under an ARPU line shows the currency symbol. The template agrees with every string above at the representative cells (Revenue Build D15/E19/D37, Income Statement D14/D17, DCF D11/D30, Tearsheet E5/E6/E7/N5). The Tactical R/R tables and the Variance tab use literal strings of their own (sections 8 and 8a).
+Sub-rows take the `SUB_DEFS` format, else the parent's `fmt`, else `amount`; this is why `$ yoy` under an ARPU line shows the currency symbol. The template agrees with every string above at the representative cells (Revenue Build D15/E19/D37, Income Statement D14/D17, DCF D11/D30, Tearsheet E5/E6/E7/N5). The Variance tab uses literal strings of its own (section 8a).
 
 ## 6. Statements
 
@@ -163,9 +163,9 @@ The case pick in the estimate columns of a cased driver depends on the Variance 
 
 ## 8. Tearsheet cell map
 
-`sheets/tearsheet.py` fixes the layout; the `.map.json` entry `tearsheet` holds `metric_cells`, `px_cells`, `price`, `multiples`, `position`, `multiple_step`, `tactical` (per block `top`, `first`, `mid`, `last`, `cols`), `bridge`, `metric_sheet`. Zoom 71, no freeze. Row 4 is 17.25 high (every case header row too), except that the Tactical column headers raise row 4 to 19.
+`sheets/tearsheet.py` fixes the layout; the `.map.json` entry `tearsheet` holds `metric_cells`, `px_cells`, `price`, `multiples`, `position`, `bridge`, `metric_sheet`. Zoom 71, no freeze. Every case header row (row 4 first) is 17.25 high. Nothing is written to the right of column S.
 
-Widths: A 9.0, B 2.25, C 22.25, D 9.25, E 12.0, F 9.0, G 4.75, H 22.25, I 3.75, J 10.375, K 9.0, L 4.75, M to P 9.0, Q 10.375, R 9.0, S 2.25; the Tactical tables T to Y and AA to AF 11.5; the gap columns Z and AG 4.0.
+Widths: A 9.0, B 2.25, C 22.25, D 9.25, E 12.0, F 9.0, G 4.75, H 22.25, I 3.75, J 10.375, K 9.0, L 4.75, M to P 9.0, Q 10.375, R 9.0, S 2.25.
 
 Case blocks: block 0 uses columns C to F, block 1 H to K (at most two blocks, one per target in `blocks`). Row 3 is `<label> Target` (for example `YE2027 Target`) in white bold on `GREEN_TS`, merged across the four columns and centred. From row 4, seven rows per case in `CASE_BLOCK_ORDER` (`Base, Bull, Bear, Blowout, Disaster`, only the cases the model has); case `i` (from 0) starts at row `4 + 7i`. Five cases fill rows 4-38 (Disaster header at 32), three cases rows 4-24 (Bear header at 18). Rows of the block, with the Base block of the five-case example in block 0:
 
@@ -188,23 +188,7 @@ Blended tables start at `M3` for block 0 and `M15` for block 1 (`top = 3 + 12j`)
 
 Price and bridge, fixed rows 39 to 49 whatever the number of cases: C39 `Current Px` bold; D39 the price, blue in `px_acct`: `=IFERROR(BDP("<ticker_code>","PX_LAST"),F39)` for `bloomberg`, `CIQ(...,"IQ_LASTSALEPRICE")` for `capiq`, `FDS(...,"P_PRICE")` for `factset`, or the typed value for `hardcode`; F39 the typed fallback price (blue, `px`); H39 the price date (blue, `date`, left-aligned; G is a narrow gutter where a date would not fit). C41 `Equity Value (<reporting ccy>)` (`Equity Value` when the currencies match) with E41 `=D39/E42*DCF!<shares>` bold green `number1`; C42 `<reporting ccy>/<trading ccy>` with E42 `=DCF!<fx>` green `number4` (typed 1, blue, when the currencies match); C43 `(-) Cash & Investments` E43 `=DCF!<cash>` green; C44 `(+) Debt & Lease Liabilities` E44 `=-DCF!<debt>` green; C45 `Enterprise Value` E45 `=E41+E44-E43` bold black; C47 `<FYxxE> <metric_label> (Active Case)` (the year is the tearsheet's `current_multiple_period`) E47 green link to the metric line; C49 `<FYxxE> <metric_label> Multiple` E49 bold black on `LIGHT_YELLOW` with a full thin box: `=E45/E47` for EV multiples, `=D39/E42/E47` for P/E, `=E41/E47` for P/FCF. The DCF cell addresses come from `ctx.dcf_cells` (shares at `D66` in the five-case example, `D65` in the three-case one).
 
-Multiples grid: C51 `NTM Multiples (x)` bold, the block labels bold and centred in E51 and F51. One row per case from row 52 in `CASE_RANK` order, the case name in C, the typed multiple blue in `mult` on `LIGHT_YELLOW` with a full thin box, `multiple_notes` as notes. Five cases: rows 52-56 (Base at 54); three cases: rows 52-54 (Base at 53). After one blank row come the two Tactical inputs, blue on `LIGHT_YELLOW` with a full thin box: `Position` in C and E (five cases row 58, three cases row 56; `E(53+n)` for `n` cases) holding `Long` or `Short`, centred, list validation `Long,Short` (alert title `Position`); and `Multiple Step (x)` one row lower (E59, E57), format `0.0#"x"`, default 0.1. The `.map.json` keys `position` and `multiple_step` each give one of these cells.
-
-Tactical R/R tables (`_tactical`, one per block, at most two): block 0 in columns T to Y, block 1 in AA to AF, both from row 3, each reading its own blended table (rows 5-9 and 17-21 with five cases, 5-7 and 17-19 with three). A table holds no typed input: every cell is a black formula in Arial 11, right-aligned. The table steps the multiple up and down from the selected case's own multiple and prices every step off the selected case's metric. Block 0, with `sel` = `'Drivers & Casing'!$B$5`:
-
-| Part | Cells | Content and style |
-|---|---|---|
-| Title | T3 merged T3:Y3 | `="Tactical R/R - YE2027 - "&sel&" Case"`, white bold on navy `001F5F`, centred |
-| Headers | T4 to Y4 | `Price`, `% Up`, `% Down`, `R/R`, `% Move`, the multiple's short name (`EV/EBITDA`, `P/E`); bold, centred, single accounting underline |
-| Rows | T5 to Y34 (`mid` 19) | 14 rows above the middle row and 15 below; row 19 is bold with a thin box (left on T, right on Y, top and bottom across) |
-| Multiple, Y | `Y19 =INDEX($O$5:$O$9,MATCH(sel,$M$5:$M$9,0))`; Y18 up to Y5 `=Y<r+1>+$E$59`; Y20 down to Y34 `=Y<r-1>-$E$59` | `0.0"x"_)` |
-| Price, T | `=(INDEX($P$5:$P$9,MATCH(sel,$M$5:$M$9,0))*Y5+$E$43-$E$44)/DCF!$D$66*$E$42` (P/E: `=INDEX(...)*Y5*$E$42`) | `"$"#,##0.00_)` |
-| `% Up`, U | `=SUMPRODUCT($N$5:$N$9,($Q$5:$Q$9/T5-1)*(($Q$5:$Q$9/T5-1)>0))`, the weighted gain of the cases priced above this row | `0.0%_)` |
-| `% Down`, V | the same with `<0` | `0.0%_);(0.0%)` |
-| `R/R`, W | `=IFERROR(IF($E$58="Short",-V5/U5,-U5/V5),"NM")` | `0.0"x"_)`; colour scale on W5:W34, `F8696B` at the minimum, white at the median, `63BE7B` at the maximum |
-| `% Move`, X | `=T5/$D$39-1` | `0.0%_);(0.0%);"-%"_)` |
-
-The second table is the same with `$M$17:$M$21` ranges, in AA to AF; both tables read the same Position and Multiple Step cells (`$E$58` and `$E$59`; `$E$56` and `$E$57` in the three-case example).
+Multiples grid: C51 `NTM Multiples (x)` bold, the block labels bold and centred in E51 and F51. One row per case from row 52 in `CASE_RANK` order, the case name in C, the typed multiple blue in `mult` on `LIGHT_YELLOW` with a full thin box, `multiple_notes` as notes. Five cases: rows 52-56 (Base at 54); three cases: rows 52-54 (Base at 53). After one blank row comes `Position`, blue on `LIGHT_YELLOW` with a full thin box, in C and E (five cases row 58, three cases row 56; `E(53+n)` for `n` cases) holding `Long` or `Short`, centred, list validation `Long,Short` (alert title `Position`). The R/R lines of the blended tables read it; the `.map.json` key `position` gives the cell.
 
 ## 8a. Variance tab layout
 
@@ -251,7 +235,7 @@ These are by design; do not "fix" them to match the template.
 
 1. Colour rule everywhere except the Variance tab. Typed history on the statements is blue and cross-sheet links are green; the template types history in black on the statements and mixes green and black on the Margin Build. Formula cells typed blue in the template (DCF `Exit EV/EBITDA`) are black in the rebuild. The rule has to be consistent for the audit colours to mean anything.
 2. Drivers `Active` rows show realised history as green links in the actual columns; the template leaves them blank. Row 7 on Drivers has every label bold with the top border across; the template bolds FY labels only.
-3. Tearsheet: the typed multiples grid at C51 replaces the template's derived-multiple rows 49-69 (`=$E$49-1/3*($E$49-$E$50)`), because the analyst types each case's multiple on the inputs page; weights are typed; there is no sensitivity grid, the Tactical R/R tables (T to Y, AA to AF) take its place; bridge cells E42-E44 link to the DCF instead of holding typed numbers; D39 holds a plain formula with a typed fallback rather than a Bloomberg array formula. Minor template decorations are not drawn: bottom borders under `(x) NTM Multiple` and the `Px Tgt` fill in F and K.
+3. Tearsheet: the typed multiples grid at C51 replaces the template's derived-multiple rows 49-69 (`=$E$49-1/3*($E$49-$E$50)`), because the analyst types each case's multiple on the inputs page; weights are typed; there is no sensitivity grid; bridge cells E42-E44 link to the DCF instead of holding typed numbers; D39 holds a plain formula with a typed fallback rather than a Bloomberg array formula. Minor template decorations are not drawn: bottom borders under `(x) NTM Multiple` and the `Px Tgt` fill in F and K.
 4. DCF `Current Share Price` links to Tearsheet D39 instead of a typed price; `TV` has no bottom border.
 5. B5 has top and bottom borders only (template: full box); estimate cells in row 10 are unfilled; the FY header cell on statements is grey from row 7.
 6. Freeze panes D11 on every period sheet; Drivers zoom 70; the cover is blank.
@@ -259,7 +243,7 @@ These are by design; do not "fix" them to match the template.
 
 ## 12. Visual checklist
 
-Render with `fmb snapshot <model.xlsx> "Revenue Build!A1:P46" out.png` (also `Drivers & Casing!A1:T40`, `Variance!A1:AL45`, `Tearsheet!A1:AF60`, `DCF!A1:K72`, `Income Statement!A1:N40`) and compare against the template.
+Render with `fmb snapshot <model.xlsx> "Revenue Build!A1:P46" out.png` (also `Drivers & Casing!A1:T40`, `Variance!A1:AL45`, `Tearsheet!A1:S60`, `DCF!A1:K72`, `Income Statement!A1:N40`) and compare against the template.
 
 1. Tab strip: cover (green tab), `|`, Revenue Build, Margin Build, Drivers & Casing, Variance (when the model has one), `||`, side builds, Tearsheet, DCF, `|||`, the three statements; nothing else.
 2. B2 is the company title in 14 bold, B3 the italic units line with the right currency symbol, B5 the active case with top and bottom borders, equal on every tab.
@@ -272,7 +256,7 @@ Render with `fmb snapshot <model.xlsx> "Revenue Build!A1:P46" out.png` (also `Dr
 9. Delta rows (only with `build_rows = "full"`): bold italic on yellow with a bottom border across, in `bps` or `%`, only under periods that have an external value; the external row above them is bold blue.
 10. Statements: FY columns light grey from row 7 down, bold totals with a top border, `check` rows showing 0, subtitles `memo` and `Per Share data` present.
 11. Drivers: B5 a centred dropdown of the case names; per block a bold title, one row per case in spec order, an `Active` row with a top border that picks the case (`SUMIF` on `$B$5`, inside the scenario `IF` when the Variance tab exists), green links in actual columns, blank FY columns on cased drivers, light-yellow single-value drivers; revenue, cost, income statement, balance sheet and cash flow sections.
-12. Tearsheet: green headers, cases Base, Bull, Bear, Blowout, Disaster down the blocks and Blowout to Disaster in the blended tables, grey `Px Tgt` and blended rows, weights summing to 100%, the current multiple, multiples grid, Position and Multiple Step boxed on light yellow, and one Tactical R/R table per target on the right: navy title naming the selected case, 30 rows stepping the multiple, a boxed bold middle row at the selected case's multiple, a red-white-green scale on R/R.
+12. Tearsheet: green headers, cases Base, Bull, Bear, Blowout, Disaster down the blocks and Blowout to Disaster in the blended tables, grey `Px Tgt` and blended rows, weights summing to 100%, the current multiple, the multiples grid, Position boxed on light yellow, an `R/R` line under each blended table and a boxed `Blended R/R` when there are two targets.
 13. DCF: FY columns only, grey estimate labels, four navy sections, the case table beside `Terminal Value` with `Active` on light yellow, blue inputs in the WACC block, implied and current share price with upside.
 14. Geometry: wide label column B, 13.75 data columns, panes frozen at D11, zoom 70 on the builds and Drivers, 80 on the DCF and the Variance tab, 71 on the Tearsheet, gridlines off.
 15. Nothing foreign: no notes except the analyst's, author stamp on the properties, no sheet names or text outside this specification; `verify` reports `ok: true`.

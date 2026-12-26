@@ -7,12 +7,11 @@ neither Excel nor a browser. Every number here is invented.
     spec, model_data = spec_of(ans, data, decisions)
     path = workbook(spec, model_data, folder)
 """
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from fmb import canon, inputs_page  # noqa: E402
+from fmb import inputs_page  # noqa: E402
 from fmb import parse_data as P  # noqa: E402
 
 QUARTERS = [f"{q}Q{y}" for y in (24, 25, 26, 27, 28) for q in (1, 2, 3, 4)]
@@ -137,6 +136,32 @@ def parsed(name: str, lines: dict, source: str = "bloomberg_md", only=None, tick
     return d
 
 
+def tying(lines: dict):
+    """A change that makes the cash flow statement come to the balance sheet's cash, with the assets and the equity that
+    follow, so that every check row of the model built from it is zero."""
+    n = len(QUARTERS)
+    of = lambda section, label: [lines[(section, label)][q] for q in QUARTERS]
+
+    def put(section, label, vals):
+        lines[(section, label)] = {q: round(v, 4) for q, v in zip(QUARTERS, vals)}
+        lines[(section, label)].update({f"FY{y}": lines[(section, label)][f"4Q{y % 100}"] for y in YEARS})
+
+    flow = [a + b + c for a, b, c in zip(of("Changes in Working Capital", "Cash Flow from Operations"), of("Cash from Investing Activities", "Cash Flow from Investing"),
+                                         of("Cash from Financing Activities", "Cash Flow from Financing"))]
+    cash = [500.0 + sum(flow[:i + 1]) for i in range(n)]
+    was = of("Assets", "Cash & Cash Equivalents")
+    assets = [a - b + c for a, b, c in zip(of("Assets", "Total Assets"), was, cash)]
+    equity = [a - b for a, b in zip(assets, of("Liabilities & Equity", "Total Liabilities"))]
+    put("Assets", "Cash & Cash Equivalents", cash)
+    put("Assets", "Total Assets", assets)
+    le = "Liabilities & Equity"
+    put(le, "Total Shareholders' Equity", equity)
+    put(le, "Retained Earnings", [a - b for a, b in zip(equity, of(le, "Additional Paid-In Capital"))])
+    put(le, "Total Liabilities & Shareholders' Equity", assets)
+    lines[("Cash from Financing Activities", "Net Change in Cash")] = {
+        **dict(zip(QUARTERS, flow)), **{f"FY{y}": sum(v for q, v in zip(QUARTERS, flow) if _year_of(q) == y) for y in YEARS}}
+
+
 def company(change=None, files=None) -> dict:
     """The merged data of the company's two consensus printouts (quarters in one, years in the other).
     change(lines) may alter the figures first; files: further parsed files to merge in."""
@@ -148,72 +173,9 @@ def company(change=None, files=None) -> dict:
     return P.merge([quarterly, annual] + list(files or []))
 
 
-# ---- the page's answers, as its Done button sends them (a mirror of the page's own code, for an untouched page)
-def _guess_unit(name: str, how: str) -> str:
-    t = f"{name} {how}".lower()
-    if re.search(r"\bbps\b|basis point", t):
-        return "bps"
-    if re.search(r"%|growth|y/y|yoy|q/q|qoq|margin|\brate\b|percent|pct|share of|\bmix\b|penetration|churn", t):
-        return "%"
-    if re.search(r"multiple|\bturns\b", t):
-        return "x"
-    if re.search(r"\$|price|arpu|asp|revenue|refund|dollar|cost per|absolute", t):
-        return "amount"
-    return "number"
-
-
-def page_periods(setup: dict) -> list:
-    a, b = inputs_page.page_pid(setup.get("lastReported")), inputs_page.page_pid(setup.get("through"))
-    out = []
-    if a and b:
-        q, y = int(a[0]), 2000 + int(a[2:])
-        qb, yb = int(b[0]), 2000 + int(b[2:])
-        while True:
-            q += 1
-            if q > 4:
-                q, y = 1, y + 1
-            if (y, q) > (yb, qb):
-                break
-            out.append(f"{q}Q{str(y)[2:]}E")
-    out += [f"FY{yy[2:]}E" for yy in re.findall(r"\d{4}", str(setup.get("annualYears") or ""))]
-    return out
-
-
-def answers_of(state: dict) -> dict:
-    """The answers the page sends for a state."""
-    setup = state["setup"]
-    periods = page_periods(setup)
-    cases = ["Bear", "Base", "Bull"] if str(setup.get("cases")) == "3" else ["Disaster", "Bear", "Base", "Bull", "Blowout"]
-
-    def pick(vals, rows):
-        out = {}
-        for r in rows:
-            for p in periods:
-                if vals.get(f"{r}|{p}") is not None:
-                    out.setdefault(r, {})[p] = str(vals[f"{r}|{p}"])
-        return out
-
-    drivers = []
-    for d in state["drivers"]:
-        drivers.append({"id": d["id"], "ref": d.get("ref"),
-                        "proposed": {"name": d.get("name0") or "", "how": d.get("how0") or ""} if (d.get("name0") is not None or d.get("how0") is not None) else None,
-                        "name": d["name"].strip(), "section": "Revenue" if d["sec"] == "rev" else "Cost", "how_it_shows_up": d["how"].strip(),
-                        "unit": _guess_unit(d["name"], d["how"]), "casing": "active" if d["cased"] else "inactive",
-                        "values": pick(d["vals"], cases if d["cased"] else ["Active"]), "instruction": d["instr"].strip(), "comments": []})
-    stmt = []
-    for did, label, _section, fmt, _fy, _tgt in canon.DEFAULT_DRIVERS:
-        s = state["stmt"][did]
-        stmt.append({"id": did, "label": label, "unit": "%" if fmt == "pct_s" else "amount", "casing": "active" if s["cased"] else "inactive",
-                     "values": pick(s["vals"], cases if s["cased"] else ["Active"]), "blanks_pull_from": (s.get("src") or "").strip() or "Bloomberg consensus"})
-    return {"page_version": 1, "setup": setup, "periods": periods, "cases": cases, "drivers": drivers, "statement_drivers": stmt,
-            "statement_comments": [],
-            "multiples": {"values": dict(state["mult"]["vals"]), "instruction": state["mult"]["instr"].strip(), "comments": []},
-            "dcf": {"values": dict(state["dcf"]["vals"]), "instruction": state["dcf"]["instr"].strip(), "comments": []},
-            "side_builds": [{"tab": b["tab"].strip(), "what": b["what"].strip()} for b in state["side"] if b["tab"].strip() or b["what"].strip()],
-            "variance_tab": {"standard_rows": ["Revenue", "Revenue % yoy", "Gross Profit", "Gross Margin", "Gross Profit % yoy", "EBITDA", "EBITDA Margin",
-                                               "EBITDA % yoy", "EBIT", "EBIT Margin", "EBIT % yoy", "EPS", "EPS % yoy"],
-                             "extra_rows": [{"name": v["name"].strip(), "what": v["what"].strip()} for v in state["vrows"] if v["name"].strip() or v["what"].strip()]},
-            "buyside_screenshot": state["other"].get("shot") or "none", "anything_else": state["other"].get("build") or ""}
+# ---- the page's answers, as its Done button sends them
+page_periods = inputs_page.page_periods
+answers_of = inputs_page.answers_from_state
 
 
 def state(data: dict, **setup) -> dict:

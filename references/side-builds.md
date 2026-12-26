@@ -140,7 +140,7 @@ What does not resolve in a `cells` entry. These leave the cell **empty, with no 
 - `{sumq:}`, `{avgq:}`, `{lastq:}`, `{firstq:}`: the anchor is a quarter, so reference the FY column directly (`@FY2025`);
 - a period outside the axis (`@FY2031` when the horizon ends at FY2030).
 
-Everything else in a formula is plain Excel, written as given: `=(C3-C4+C5)*3/C6`, `=$C$29-E36`, `=AVERAGE(5.36,5.45)`. Cell addresses inside the tab are stable because the tab is static.
+Everything else in a formula is plain Excel, written as given: `=(C3-C4+C5)*3/C6`, `=$C$29-E36`, `=AVERAGE(5.36,5.45)`. Where there is no Excel to check the model (a cloud session), keep to the functions listed in `references/excel-automation.md`; `verify` stops on any other and names its cell. Newer functions (IFS, MAXIFS, XLOOKUP, IFNA and the others listed there) are written by their plain names; the build adds the prefix the file needs. Cell addresses inside the tab are stable because the tab is static.
 
 ## 4. Linking the driver's Base case
 
